@@ -39,9 +39,9 @@ jobs:
       DATABASE_URL: postgresql://essensplaner:essensplaner@localhost:5432/essensplaner_test
       TEST_DATABASE_URL: postgresql://essensplaner:essensplaner@localhost:5432/essensplaner_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: pnpm
@@ -57,9 +57,9 @@ jobs:
     name: Produktionsbuild
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: pnpm
@@ -90,9 +90,9 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql://essensplaner:essensplaner@localhost:5432/essensplaner_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: pnpm
@@ -111,7 +111,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Image-Namen setzen (Commit-Tag)
         run: |
           OWNER_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
@@ -139,7 +139,7 @@ jobs:
       VPS_HOST: ${{ secrets.VPS_HOST }}
       VPS_USER: ${{ secrets.VPS_USER }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: SSH-Schlüssel laden (nur wenn konfiguriert)
         uses: webfactory/ssh-agent@v0.9.0
         with:
