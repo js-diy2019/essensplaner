@@ -1,5 +1,7 @@
 # essensplaner
 
+[![CI](https://github.com/js-diy2019/essensplaner/actions/workflows/ci.yml/badge.svg)](https://github.com/js-diy2019/essensplaner/actions/workflows/ci.yml)
+
 Rezeptverwaltung für den eigenen Haushalt: Registrieren, anmelden, Rezepte mit Zutaten
 und Zubereitungsschritten anlegen, bearbeiten und löschen. Milestone **M1** (Walking
 Skeleton & manueller Rezepteditor).

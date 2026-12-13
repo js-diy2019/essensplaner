@@ -1,0 +1,156 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Dummy-Werte für Build/Tests – niemals echte Secrets
+  AUTH_SECRET: ci-dummy-secret-bitte-nicht-produktiv
+  AUTH_URL: http://localhost:3000
+  APP_URL: http://localhost:3000
+  REGISTRATION_ENABLED: "true"
+  RATE_LIMIT_ENABLED: "true"
+
+jobs:
+  quality:
+    name: Lint, Typecheck, Unit & Integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: essensplaner
+          POSTGRES_PASSWORD: essensplaner
+          POSTGRES_DB: essensplaner_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://essensplaner:essensplaner@localhost:5432/essensplaner_test
+      TEST_DATABASE_URL: postgresql://essensplaner:essensplaner@localhost:5432/essensplaner_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - name: Migrationen auf Test-DB anwenden
+        run: pnpm db:migrate
+      - name: Unit- + Integrationstests
+        run: pnpm test
+
+  build:
+    name: Produktionsbuild
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: pnpm build (Standalone)
+        env:
+          NEXT_OUTPUT: standalone
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+        run: pnpm build
+
+  e2e:
+    name: Playwright E2E
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: essensplaner
+          POSTGRES_PASSWORD: essensplaner
+          POSTGRES_DB: essensplaner_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://essensplaner:essensplaner@localhost:5432/essensplaner_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Playwright-Browser installieren
+        run: npx playwright install --with-deps chromium
+      - name: E2E-Komplettlauf
+        run: pnpm test:e2e
+
+  image:
+    name: Container-Build (GHCR)
+    needs: [quality, build, e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image-Namen setzen (Commit-Tag)
+        run: |
+          OWNER_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          echo "IMAGE=ghcr.io/${OWNER_REPO}" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:main
+
+  deploy:
+    name: Deploy auf VPS
+    needs: [image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: SSH-Schlüssel laden (nur wenn konfiguriert)
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.VPS_SSH_KEY }}
+        if: env.VPS_HOST != ''
+      - name: Ein-Befehl-Deploy
+        if: env.VPS_HOST != ''
+        run: |
+          OWNER_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          ssh -o StrictHostKeyChecking=accept-new "${VPS_USER}@${VPS_HOST}" \
+            "cd /opt/essensplaner/app && ./scripts/deploy.sh ghcr.io/${OWNER_REPO}:${{ github.sha }}"
+      - name: Kein VPS konfiguriert
+        if: env.VPS_HOST == ''
+        run: echo "VPS-Host nicht gesetzt – Deploy übersprungen (nur CI/Build)."
