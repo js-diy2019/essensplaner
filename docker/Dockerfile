@@ -20,6 +20,7 @@ COPY --from=deps /app /app
 COPY . .
 # Build-time env vars are inlined by Next; secrets must NOT be passed here.
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_OUTPUT=standalone
 RUN pnpm build
 
 # ---- Stage 3: runtime (non-root) --------------------------------------------

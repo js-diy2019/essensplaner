@@ -1,18 +1,16 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* Standalone output for the production Docker image (docker/Dockerfile). */
-  output: "standalone",
-  cacheComponents: true,
-  partialPrefetching: true,
-  turbopack: {
-    rules: {
-      "*.css": {
-        loaders: ["@tailwindcss/turbopack"],
-        as: "*.css",
-      },
-    },
-  },
+  /* Standalone output nur für das Produktions-Image (docker/Dockerfile setzt
+     NEXT_OUTPUT=standalone), damit `pnpm start` lokal funktioniert. */
+  ...(process.env.NEXT_OUTPUT === "standalone"
+    ? { output: "standalone" as const }
+    : {}),
+  /* M1 bewusst ohne Cache Components: die Anwendung ist vollständig
+     session-basiert (Auth.js liest Cookies auf jeder geschützten Route),
+     klassische dynamische Routen liefern hier echte Server-Redirects.
+     Cache-Components-Adoption kann in einem späteren Milestone erfolgen. */
+  cacheComponents: false,
 };
 
 export default nextConfig;
