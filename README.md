@@ -61,12 +61,24 @@ ausschließlich gegen die Testdatenbank.
 | `pnpm test:e2e`    | End-to-End-Tests (Playwright)                     |
 | `pnpm db:generate` | Migrationen aus dem Schema erzeugen               |
 | `pnpm db:migrate`  | Migrationen auf die Datenbank anwenden             |
+| `./scripts/backup.sh`   | Täglicher Dump + Rotation (7 täglich / 4 wöchentlich) |
+| `./scripts/restore.sh`  | Dump in eine Zieldatenbank wiederherstellen       |
+| `./scripts/deploy.sh`   | Ein-Befehl-Deploy auf dem VPS (mit Healthcheck)   |
 
 ## Tests
 
 ```bash
 pnpm test          # Unit + Integration (braucht TEST_DATABASE_URL, leere Test-DB)
-pnpm test:e2e      # Playwright (braucht laufende App + Test-DB)
+pnpm test:e2e      # Playwright: baut die App, startet sie auf Port 3100 gegen
+                   # die Test-DB und führt den Komplettlauf durch
+```
+
+Ohne Zugang zum Playwright-Browser-CDN (Sandbox/Intranet) eine lokale
+Chromium-Installation angeben:
+
+```bash
+PLAYWRIGHT_CHROMIUM_EXECUTABLE=/pfad/zum/chromium \
+PLAYWRIGHT_CHROMIUM_LIB_PATH=/pfad/zur/lib pnpm test:e2e
 ```
 
 Integrationstests leeren und nutzen ausschließlich die Testdatenbank und schlagen
@@ -96,7 +108,11 @@ Internet → caddy (HTTPS, öffentlich) → web:3000 (intern)
 # 1. Backup der Datenbank
 ./scripts/backup.sh
 
-# 2. Image bauen und auf den VPS bringen (oder aus CI: Commit-Tag)
+# 2. Image bauen und auf den VPS bringen (oder aus CI: Commit-Tag),
+#    danach Ein-Befehl-Deploy mit Healthcheck:
+./scripts/deploy.sh <image-tag>     # zieht, migriert, startet, prüft /api/health
+
+# Alternativ manuell:
 docker build -f docker/Dockerfile -t registry.example.com/essensplaner:<git-sha> .
 docker push registry.example.com/essensplaner:<git-sha>
 ssh vps 'cd /opt/essensplaner && APP_IMAGE=registry.example.com/essensplaner:<git-sha> \
@@ -119,8 +135,9 @@ Rollback der Anwendung: `APP_IMAGE=<vorheriger-Tag> … docker compose up -d` �
 ## Backup & Restore
 
 - Täglicher `pg_dump` per Cron/systemd-Timer (`scripts/backup.sh`), Aufbewahrung
-  7 tägliche + 4 wöchentliche Backups, mindestens eine Kopie außerhalb des VPS
-  (`scripts/backup-offsite.sh`).
+  7 tägliche + 4 wöchentliche Backups, optional Offsite-Kopie per
+  `OFFSITE_TARGET=user@host:/pfad` (rsync/SSH) – Einrichtung siehe
+  `docs/DEPLOYMENT.md`.
 - Restore-Test: `scripts/restore.sh` in eine separate Testdatenbank – siehe
   `docs/BACKUP-RESTORE.md` (dort auch das durchgeführte Testprotokoll).
 

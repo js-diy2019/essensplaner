@@ -1,0 +1,19 @@
+# Build-Kontext schlank halten und secrets niemals ins Image ziehen
+node_modules
+.next
+.git
+.github
+.env
+.env.*
+!.env.example
+tests
+test-results
+playwright-report
+coverage
+backups
+docker
+*.md
+!README.md
+AGENTS.md
+.gitignore
+.nvmrc

@@ -35,6 +35,12 @@ COPY --from=build --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=build --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=build --chown=nextjs:nodejs /app/public ./public
 
+# One-shot migration job (compose service `migrate`): script + generated SQL.
+# `pg` is already part of the standalone output; migrate.mjs deliberately
+# imports no drizzle-orm (Next only traces packages for the app server).
+COPY --chown=nextjs:nodejs scripts/migrate.mjs ./scripts/migrate.mjs
+COPY --chown=nextjs:nodejs drizzle ./drizzle
+
 USER nextjs
 EXPOSE 3000
 ENV PORT=3000
