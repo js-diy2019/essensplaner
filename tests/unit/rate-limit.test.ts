@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   envLimit,
   rateLimit,
@@ -28,14 +28,17 @@ describe("rateLimit", () => {
   });
 
   it("setzt nach Ablauf des Fensters zurück", () => {
-    expect(rateLimit("c", { limit: 1, windowMs: 1 }).ok).toBe(true);
-    expect(rateLimit("c", { limit: 1, windowMs: 1 }).ok).toBe(false);
-    // Fenster abwarten
-    const start = Date.now();
-    while (Date.now() - start < 5) {
-      /* kurz warten */
+    // Deterministisch über Fake-Timer: echte 1-ms-Fenster sind auf
+    // langsamen CI-Runnern nicht zuverlässig abgrenzbar (Flake).
+    vi.useFakeTimers();
+    try {
+      expect(rateLimit("c", { limit: 1, windowMs: 60_000 }).ok).toBe(true);
+      expect(rateLimit("c", { limit: 1, windowMs: 60_000 }).ok).toBe(false);
+      vi.advanceTimersByTime(60_001);
+      expect(rateLimit("c", { limit: 1, windowMs: 60_000 }).ok).toBe(true);
+    } finally {
+      vi.useRealTimers();
     }
-    expect(rateLimit("c", { limit: 1, windowMs: 1 }).ok).toBe(true);
   });
 
   it("resetRateLimits leert den Zustand", () => {
