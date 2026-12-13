@@ -1,0 +1,71 @@
+import { apiError, apiJson } from "@/lib/api";
+import { flattenZodIssues } from "@/lib/validation/auth";
+import { recipeInputSchema } from "@/lib/validation/recipe";
+import { getSessionUser } from "@/server/auth/session";
+import {
+  deleteRecipe,
+  getRecipe,
+  updateRecipe,
+} from "@/server/recipes/service";
+
+type Params = { params: Promise<{ id: string }> };
+
+const NOT_FOUND = () =>
+  apiError(404, "NOT_FOUND", "Rezept wurde nicht gefunden.");
+const UNAUTHENTICATED = () =>
+  apiError(401, "UNAUTHENTICATED", "Anmeldung erforderlich.");
+
+/** GET /api/recipes/[id] */
+export async function GET(_request: Request, { params }: Params) {
+  const user = await getSessionUser();
+  if (!user) return UNAUTHENTICATED();
+
+  const { id } = await params;
+  const recipe = await getRecipe(user.id, id);
+  if (!recipe) return NOT_FOUND();
+
+  return apiJson({ recipe });
+}
+
+/** PATCH /api/recipes/[id] – vollständige Bearbeitung. */
+export async function PATCH(request: Request, { params }: Params) {
+  const user = await getSessionUser();
+  if (!user) return UNAUTHENTICATED();
+
+  const { id } = await params;
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return apiError(400, "INVALID_JSON", "Ungültige Anfrage.");
+  }
+
+  const parsed = recipeInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(
+      422,
+      "VALIDATION_ERROR",
+      "Bitte prüfe die Eingaben.",
+      flattenZodIssues(parsed.error),
+    );
+  }
+
+  const recipe = await updateRecipe(user.id, id, parsed.data);
+  // Fehlt oder ist fremd: einheitlich 404.
+  if (!recipe) return NOT_FOUND();
+
+  return apiJson({ recipe });
+}
+
+/** DELETE /api/recipes/[id] */
+export async function DELETE(_request: Request, { params }: Params) {
+  const user = await getSessionUser();
+  if (!user) return UNAUTHENTICATED();
+
+  const { id } = await params;
+  const deleted = await deleteRecipe(user.id, id);
+  if (!deleted) return NOT_FOUND();
+
+  return apiJson({ ok: true });
+}

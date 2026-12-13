@@ -11,7 +11,7 @@ export function normalizeEmail(email: string): string {
 }
 
 const emailField = z
-  .string()
+  .string({ error: "E-Mail-Adresse ist erforderlich." })
   .trim()
   .toLowerCase()
   .pipe(
@@ -25,7 +25,7 @@ const emailField = z
  * deshalb begrenzen wir die Länge bereits in der Validierung.
  */
 const passwordField = z
-  .string()
+  .string({ error: "Passwort ist erforderlich." })
   .min(8, "Passwort muss mindestens 8 Zeichen lang sein.")
   .max(72, "Passwort darf höchstens 72 Zeichen lang sein.")
   .refine(
