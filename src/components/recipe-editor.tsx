@@ -242,7 +242,9 @@ export function RecipeEditor({ mode, recipeId, initial }: Props) {
           {
             method: mode === "create" ? "POST" : "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(parsed.data),
+            // Rohwerte senden – die Validierung (inkl. Normalisierung)
+            // erfolgt serverseitig mit demselben Schema.
+            body: JSON.stringify(payload),
           },
         );
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { registerUser } from "@/server/auth/register";
-import { clientIp, rateLimit } from "@/server/auth/rate-limit";
+import { clientIp, envLimit, rateLimit } from "@/server/auth/rate-limit";
 import { registrationEnabled } from "@/server/env";
 
 /**
@@ -17,7 +17,10 @@ export async function POST(request: Request) {
   }
 
   const ip = clientIp(request.headers);
-  const limit = rateLimit(`register:${ip}`, { limit: 5, windowMs: 60_000 });
+  const limit = rateLimit(`register:${ip}`, {
+    limit: envLimit("REGISTER_RATE_LIMIT", 5),
+    windowMs: 60_000,
+  });
   if (!limit.ok) {
     return NextResponse.json(
       {

@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { clientIp, rateLimit } from "@/server/auth/rate-limit";
+import { clientIp, envLimit, rateLimit } from "@/server/auth/rate-limit";
 
 /**
  * Rate-Limit für Login-Versuche: Auth.js bearbeitet den Login selbst,
@@ -15,7 +15,10 @@ export function proxy(request: NextRequest) {
       pathname.startsWith("/api/auth/signin/"))
   ) {
     const ip = clientIp(request.headers);
-    const limit = rateLimit(`login:${ip}`, { limit: 10, windowMs: 60_000 });
+    const limit = rateLimit(`login:${ip}`, {
+      limit: envLimit("LOGIN_RATE_LIMIT", 10),
+      windowMs: 60_000,
+    });
     if (!limit.ok) {
       return NextResponse.json(
         {

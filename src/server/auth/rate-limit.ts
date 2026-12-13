@@ -68,6 +68,15 @@ export function resetRateLimits(): void {
   buckets.clear();
 }
 
+/**
+ * Limit aus Umgebungsvariable lesen (für Tests/CI anpassbar),
+ * sonst Fallback.
+ */
+export function envLimit(name: string, fallback: number): number {
+  const raw = Number(process.env[name]);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
+}
+
 /** Client-IP hinter Caddy ermitteln (niemals vertraulich loggen). */
 export function clientIp(headers: Headers): string {
   const forwarded = headers.get("x-forwarded-for");

@@ -40,7 +40,17 @@ export async function POST(request: Request) {
     );
   }
 
-  const recipe = await createRecipe(user.id, parsed.data);
+  let recipe;
+  try {
+    recipe = await createRecipe(user.id, parsed.data);
+  } catch {
+    // Konsistentes JSON-Fehlerformat, keine Details nach außen.
+    return apiError(
+      500,
+      "INTERNAL_ERROR",
+      "Rezept konnte nicht angelegt werden.",
+    );
+  }
   if (!recipe) {
     return apiError(
       500,

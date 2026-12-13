@@ -11,6 +11,15 @@ const nextConfig: NextConfig = {
      klassische dynamische Routen liefern hier echte Server-Redirects.
      Cache-Components-Adoption kann in einem späteren Milestone erfolgen. */
   cacheComponents: false,
+  /* Tailwind-CSS-Loader für Turbopack (Standard von create-next-app). */
+  turbopack: {
+    rules: {
+      "*.css": {
+        loaders: [{ loader: "@tailwindcss/turbopack" }],
+        as: "*.css",
+      },
+    },
+  },
 };
 
 export default nextConfig;

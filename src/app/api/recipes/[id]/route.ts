@@ -51,7 +51,16 @@ export async function PATCH(request: Request, { params }: Params) {
     );
   }
 
-  const recipe = await updateRecipe(user.id, id, parsed.data);
+  let recipe;
+  try {
+    recipe = await updateRecipe(user.id, id, parsed.data);
+  } catch {
+    return apiError(
+      500,
+      "INTERNAL_ERROR",
+      "Rezept konnte nicht gespeichert werden.",
+    );
+  }
   // Fehlt oder ist fremd: einheitlich 404.
   if (!recipe) return NOT_FOUND();
 
@@ -64,7 +73,16 @@ export async function DELETE(_request: Request, { params }: Params) {
   if (!user) return UNAUTHENTICATED();
 
   const { id } = await params;
-  const deleted = await deleteRecipe(user.id, id);
+  let deleted: boolean;
+  try {
+    deleted = await deleteRecipe(user.id, id);
+  } catch {
+    return apiError(
+      500,
+      "INTERNAL_ERROR",
+      "Rezept konnte nicht gelöscht werden.",
+    );
+  }
   if (!deleted) return NOT_FOUND();
 
   return apiJson({ ok: true });

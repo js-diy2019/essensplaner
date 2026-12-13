@@ -1,0 +1,14 @@
+import { getPool } from "@/server/db";
+
+/** Alle fachdaten leeren (Reihenfolge beachten – FKs). */
+export async function truncateAll(): Promise<void> {
+  const pool = getPool();
+  await pool.query(
+    "TRUNCATE TABLE recipe_ingredient_lines, recipe_steps, recipes, household_members, households, users RESTART IDENTITY CASCADE",
+  );
+}
+
+/** Verbindungen schließen, damit Vitest beenden kann. */
+export async function closeDb(): Promise<void> {
+  await getPool().end();
+}
