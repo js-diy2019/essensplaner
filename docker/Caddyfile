@@ -1,0 +1,22 @@
+# Caddyfile for the VPS – automatic HTTPS via Let's Encrypt.
+# Replace essensplaner.example.com with the real domain.
+{
+	email admin@essensplaner.example.com
+}
+
+essensplaner.example.com {
+	reverse_proxy web:3000
+
+	# Security headers (minimal set for M1)
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	# Do not log bodies/cookies
+	log {
+		output stdout
+		format console
+	}
+}
