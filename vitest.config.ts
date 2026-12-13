@@ -16,6 +16,10 @@ export default defineConfig({
     setupFiles: ["tests/setup.ts"],
     include: ["tests/unit/**/*.test.ts", "tests/integration/**/*.test.ts"],
     exclude: ["tests/e2e/**", "node_modules/**"],
+    // Integrations-Tests teilen sich EINE Test-DB (truncateAll pro Test) –
+    // Dateien dürfen nicht parallel laufen, sonst räumt eine Datei die
+    // Daten der anderen weg (FK-Fehler/500, besonders auf CI-Runnern).
+    fileParallelism: false,
     testTimeout: 20_000,
     hookTimeout: 20_000,
   },
