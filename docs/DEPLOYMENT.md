@@ -43,7 +43,17 @@ chmod 600 .env
 | `APP_IMAGE`                  | konkretes Image-Tag, z. B. `ghcr.io/<owner>/essensplaner:<sha>` |
 | `REGISTRATION_ENABLED`       | `true`/`false` – schaltet die Registrierung ab               |
 | `RATE_LIMIT_ENABLED`         | In Produktion `true` (Default)                               |
+| `IMPORT_RATE_LIMIT`          | Optional, Default `10` je Benutzer/60 s (Import)             |
+| `IMPORT_HOST_RATE_LIMIT`     | Optional, Default `30` je Ziel-Host/600 s                    |
+| `IMPORT_FETCH_TIMEOUT_MS`    | Optional, Default `10000` (Gesamt-Timeout je Import)         |
+| `IMPORT_MAX_BYTES`           | Optional, Default `2097152` (2 MiB Antwortlimit)             |
+| `IMPORT_MAX_REDIRECTS`       | Optional, Default `3`                                        |
+| `IMPORT_MAX_CONCURRENT`      | Optional, Default `4`                                        |
 | `BACKUP_DIR`, `OFFSITE_TARGET` | Optional für `scripts/backup.sh`                           |
+
+**Wichtig für den Import (SSRF-Schutz):** `IMPORT_ALLOW_PRIVATE_HOSTS` darf in
+Produktion **nie** gesetzt sein (Default gesperrt). Die Limits gelten
+prozesslokal pro App-Instanz (siehe `docs/IMPORT.md`).
 
 ## 3. Build & Tag des App-Images
 
@@ -107,9 +117,27 @@ die Migrationsnummer nicht über dem alten Stand liegt – im Zweifel
   `docker compose … up -d --force-recreate web`.
 - **Backups:** täglicher Timer, siehe `docs/BACKUP-RESTORE.md`.
 
-## 7. Akzeptanztest vor M2
+## 7. Akzeptanztest (M1 + M2)
 
 Manuell in einem privaten Browserfenster auf der Produktivdomain prüfen:
-Registrieren → Anmelden → Rezept ansehen/bearbeiten/löschen → Abmelden →
-Zugriff ohne Session wird auf `/login` umgeleitet; anschließend
-`REGISTRATION_ENABLED=false` testen (Registrierung verweigert, Login läuft).
+
+1. **Rezept-CRUD (M1):** Registrieren → Anmelden → Rezept ansehen/bearbeiten/
+   löschen → Abmelden → Zugriff ohne Session wird auf `/login` umgeleitet;
+   anschließend `REGISTRATION_ENABLED=false` testen (Registrierung verweigert,
+   Login läuft).
+2. **URL-Import (M2):** Angemeldet unter `/recipes/import` die URL einer
+   öffentlich erreichbaren Rezeptseite mit strukturierten Daten laden →
+   Vorschau mit sichtbaren Hinweisen („noch nicht gespeichert“) → ein Feld
+   korrigieren → „Rezept speichern“ → Detailansicht zeigt das Rezept, es
+   erscheint in der Übersicht. Danach einen ungültigen Link testen
+   (verständliche Fehlermeldung, nichts wird gespeichert). Als kontrollierte
+   Testseite ohne Abhängigkeit von Drittanbietern eignet sich eine eigene
+   statische Seite mit JSON-LD (Fixture aus `tests/fixtures/import/`).
+
+**M2 ohne Schemaänderung:** Das M1-Schema (`source_url`, `source_name`,
+`servings` etc.) deckt den Import ab – es läuft keine zusätzliche Migration;
+vor jedem Deploy weiterhin `./scripts/backup.sh` (siehe `docs/BACKUP-RESTORE.md`).
+
+Nach einem M2-Deploy zusätzlich prüfen: Import-API antwortet mit
+`401 UNAUTHENTICATED` ohne Session und liefert mit Session eine Vorschau,
+ohne dass in `recipes` ein Eintrag entsteht (`SELECT count(*) FROM recipes;`).

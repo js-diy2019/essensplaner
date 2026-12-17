@@ -46,6 +46,7 @@ ausschließlich gegen die Testdatenbank.
 | `AUTH_URL`             | Basis-URL der App (Auth-Callbacks), z. B. `https://domain.tld`      |
 | `APP_URL`              | Basis-URL für interne Weiterleitungen/Links                         |
 | `REGISTRATION_ENABLED` | `true`/`false` – schaltet die öffentliche Registrierung ab          |
+| `IMPORT_RATE_LIMIT`    | Importversuche je Benutzer/60 s (Default `10`), siehe `docs/IMPORT.md` |
 
 `.env.example` enthält nur Platzhalter; echte Zugangsdaten liegen in `.env`
 (gitignore) bzw. auf dem VPS in `/opt/essensplaner/.env` (Dateirechte 600).
@@ -86,6 +87,11 @@ PLAYWRIGHT_CHROMIUM_LIB_PATH=/pfad/zur/lib pnpm test:e2e
 Integrationstests leeren und nutzen ausschließlich die Testdatenbank und schlagen
 fehl, wenn `TEST_DATABASE_URL` fehlt – sie berühren nie die Produktions- oder
 Entwicklungsdatenbank.
+
+Beim URL-Import laufen die Extraktor- und Zutaten-Tests gegen lokale
+HTML-Fixtures (`tests/fixtures/import/`), die Fetcher-Sicherheitstests gegen
+einen eigenen Testserver auf `192.0.3.1` (siehe `docs/IMPORT.md`) – in CI
+gibt es keine Zugriffe auf fremde Rezeptseiten.
 
 ## Produktion (VPS)
 
@@ -154,11 +160,22 @@ REGISTRATION_ENABLED=false
 Danach `web` neu starten (`docker compose up -d web`). `/register` meldet die
 Deaktivierung, die API antwortet mit `403 REGISTRATION_DISABLED`.
 
-## Bekannte Einschränkungen (M1)
+## Rezept importieren (URL)
 
-- Kein URL-/HTML-Import, kein Scraping, keine KI-Anbindung.
-- Keine automatische Zutatenanalyse; Portions-Skalierung nur als gespeicherte
-  Standardportionen.
+Angemeldete Benutzer können unter `/recipes/import` die URL einer öffentlich
+erreichbaren Rezeptseite laden: Der Server ruft die Seite SSRF-sicher ab,
+extrahiert JSON-LD/Microdata und zeigt eine bearbeitbare Vorschau mit
+Hinweisen an. Erst „Rezept speichern“ legt das Rezept über die bestehende
+Rezept-API im eigenen Haushalt ab – ohne Bestätigung wird nichts gespeichert.
+Details: [`docs/IMPORT.md`](docs/IMPORT.md).
+
+## Bekannte Einschränkungen
+
+- Import nur über öffentliche HTTP(S)-Seiten mit strukturierten Daten
+  (JSON-LD/Microdata); kein Scraping per JavaScript, keine KI-Anbindung,
+  keine Login-/Captcha-/Paywall-Umgehung, keine Bildübernahme.
+- Keine automatische Zutatenanalyse über das Strukturieren hinaus;
+  Portions-Skalierung nur als gespeicherte Standardportionen.
 - Kein Wochenplan, keine Einkaufsliste, keine Tags/Favoriten/Suche.
 - Haushalt existiert datenseitig (owner/member), aber ohne Einladungs- oder
   Team-Oberfläche; jeder Nutzer besitzt initial genau einen eigenen Haushalt.
