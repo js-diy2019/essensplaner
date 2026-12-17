@@ -24,12 +24,20 @@ export default async function RecipesPage() {
           <h1 className="text-2xl font-semibold text-slate-900">
             Meine Rezepte
           </h1>
-          <Link
-            href="/recipes/new"
-            className="rounded-md bg-indigo-600 px-4 py-2 text-center text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
-          >
-            Neues Rezept
-          </Link>
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href="/recipes/import"
+              className="rounded-md border border-slate-300 bg-white px-4 py-2 text-center text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+            >
+              Rezept importieren
+            </Link>
+            <Link
+              href="/recipes/new"
+              className="rounded-md bg-indigo-600 px-4 py-2 text-center text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+            >
+              Neues Rezept
+            </Link>
+          </div>
         </div>
 
         {items.length === 0 ? (

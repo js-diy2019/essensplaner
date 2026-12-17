@@ -115,9 +115,19 @@ type Props = {
   mode: "create" | "edit";
   recipeId?: string;
   initial?: RecipeEditorInitial;
+  /** Zielseite des Abbrechen-Links (Standard: Übersicht bzw. Detailseite). */
+  cancelHref?: string;
+  /** Beschriftung des Speichern-Buttons (Standard je nach mode). */
+  submitLabel?: string;
 };
 
-export function RecipeEditor({ mode, recipeId, initial }: Props) {
+export function RecipeEditor({
+  mode,
+  recipeId,
+  initial,
+  cancelHref,
+  submitLabel,
+}: Props) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
 
@@ -466,6 +476,13 @@ export function RecipeEditor({ mode, recipeId, initial }: Props) {
                 </div>
               </div>
 
+              {line.rawText ? (
+                <p className="mb-2 rounded-md bg-slate-50 px-2 py-1.5 text-xs text-slate-600">
+                  <span className="font-semibold">Originaltext:</span>{" "}
+                  {line.rawText}
+                </p>
+              ) : null}
+
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div>
                   <label
@@ -641,7 +658,10 @@ export function RecipeEditor({ mode, recipeId, initial }: Props) {
       {/* Aktionen */}
       <div className="flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
         <Link
-          href={mode === "edit" && recipeId ? `/recipes/${recipeId}` : "/recipes"}
+          href={
+            cancelHref ??
+            (mode === "edit" && recipeId ? `/recipes/${recipeId}` : "/recipes")
+          }
           className="rounded-md border border-slate-300 bg-white px-4 py-2 text-center text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
         >
           Abbrechen
@@ -653,9 +673,10 @@ export function RecipeEditor({ mode, recipeId, initial }: Props) {
         >
           {pending
             ? "Wird gespeichert …"
-            : mode === "create"
-              ? "Rezept anlegen"
-              : "Änderungen speichern"}
+            : (submitLabel ??
+              (mode === "create"
+                ? "Rezept anlegen"
+                : "Änderungen speichern"))}
         </button>
       </div>
     </form>
