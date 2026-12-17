@@ -80,6 +80,11 @@ export default defineConfig({
       // Hohe Limits, damit mehrere Testläufe nicht am Limiter scheitern.
       REGISTER_RATE_LIMIT: "1000",
       LOGIN_RATE_LIMIT: "1000",
+      // E2E-Importtest: der lokale Fixture-Server auf 127.0.0.1 muss
+      // erreichbar sein; Limits hoch, damit der Ablauf nicht scheitert.
+      IMPORT_ALLOW_PRIVATE_HOSTS: "true",
+      IMPORT_RATE_LIMIT: "1000",
+      IMPORT_HOST_RATE_LIMIT: "1000",
     },
   },
 });
