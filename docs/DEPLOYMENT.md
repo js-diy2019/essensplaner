@@ -119,6 +119,18 @@ die Migrationsnummer nicht über dem alten Stand liegt – im Zweifel
 
 ## 7. Akzeptanztest (M1 + M2)
 
+Automatisierter Kern-Check gegen eine laufende Instanz (kein Browser nötig):
+
+```bash
+BASE_URL=https://<domain> ./scripts/acceptance.sh
+# optional: vollständige Import-Vorschau gegen eine kontrollierte Seite
+SMOKE_IMPORT_URL=https://…/rezept.html BASE_URL=https://<domain> ./scripts/acceptance.sh
+```
+
+Das Skript prüft Healthcheck, Anonym-Weiterleitung, Registrierung, Login,
+Rezept-CRUD, die kontrollierte Ablehnung interner Import-URLs und (optional)
+eine Import-Vorschau ohne DB-Eintrag; Exit-Code 0 = alles grün.
+
 Manuell in einem privaten Browserfenster auf der Produktivdomain prüfen:
 
 1. **Rezept-CRUD (M1):** Registrieren → Anmelden → Rezept ansehen/bearbeiten/
