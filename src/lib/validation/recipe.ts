@@ -107,6 +107,28 @@ export const stepSchema = z.object({
 });
 export type StepInput = z.infer<typeof stepSchema>;
 
+const MAX_TAG_LENGTH = 40;
+const MAX_TAGS_PER_RECIPE = 20;
+
+/**
+ * Ein Rezept-Tag (M3): getrimmt, max.40 Zeichen, keine Steuer-/Format-
+ * zeichen. Die Normalisierung (Vergleichsform) erfolgt serverseitig im
+ * Service – hier bleibt die Anzeigeform erhalten.
+ */
+export const tagSchema = z
+  .string({ error: "Tag ist erforderlich." })
+  .transform((value) => value.trim())
+  .pipe(
+    z
+      .string()
+      .min(1, "Tag darf nicht leer sein.")
+      .max(MAX_TAG_LENGTH, `Tag höchstens ${MAX_TAG_LENGTH} Zeichen.`)
+      .refine(
+        (value) => !/[\p{Cc}\p{Cf}]/u.test(value),
+        "Tag enthält unzulässige Steuerzeichen.",
+      ),
+  );
+
 export const recipeInputSchema = z.object({
   title: trimmed(
     MAX_TITLE,
@@ -159,6 +181,14 @@ export const recipeInputSchema = z.object({
     .refine((steps) => steps.length > 0, {
       message: "Mindestens ein Zubereitungsschritt ist erforderlich.",
     }),
+  // Tags sind optional – bestehende Rezeptformulare ohne Tags laufen weiter.
+  tags: z
+    .array(tagSchema)
+    .max(
+      MAX_TAGS_PER_RECIPE,
+      `Höchstens ${MAX_TAGS_PER_RECIPE} Tags pro Rezept.`,
+    )
+    .optional(),
 });
 
 export type RecipeInput = z.infer<typeof recipeInputSchema>;

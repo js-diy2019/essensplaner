@@ -3,7 +3,8 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AppHeader } from "@/components/app-header";
 import { DeleteRecipeButton } from "@/components/delete-recipe-button";
-import { formatNumber, formatServings } from "@/lib/format";
+import { PortionScaler } from "@/components/portion-scaler";
+import { formatServings } from "@/lib/format";
 import { getSessionUser } from "@/server/auth/session";
 import { getRecipe } from "@/server/recipes/service";
 
@@ -59,6 +60,18 @@ export default async function RecipeDetailPage({
                 {recipe.servingsLabel} · zuletzt geändert am{" "}
                 {formatUpdated(recipe.updatedAt)}
               </p>
+              {recipe.tags.length > 0 ? (
+                <ul className="mt-2 flex flex-wrap gap-1.5">
+                  {recipe.tags.map((tag) => (
+                    <li
+                      key={tag}
+                      className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700"
+                    >
+                      {tag}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
             <div className="flex shrink-0 gap-2">
               <Link
@@ -91,37 +104,11 @@ export default async function RecipeDetailPage({
             </p>
           ) : null}
 
-          <section className="mt-6">
-            <h2 className="text-lg font-semibold text-slate-900">Zutaten</h2>
-            <ul className="mt-2 space-y-1.5">
-              {recipe.ingredientLines.map((line) => (
-                <li key={line.id} className="flex gap-2 text-slate-800">
-                  <span className="w-28 shrink-0 text-right font-medium tabular-nums">
-                    {[
-                      line.quantity ? formatNumber(line.quantity) : null,
-                      line.unit || null,
-                    ]
-                      .filter(Boolean)
-                      .join(" ") || "–"}
-                  </span>
-                  <span>
-                    {line.ingredientName}
-                    {line.preparation ? (
-                      <span className="text-slate-500">
-                        {" "}
-                        ({line.preparation})
-                      </span>
-                    ) : null}
-                    {line.isOptional ? (
-                      <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
-                        optional
-                      </span>
-                    ) : null}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
+          <PortionScaler
+            defaultServings={recipe.defaultServings}
+            servingsLabel={recipe.servingsLabel}
+            ingredientLines={recipe.ingredientLines}
+          />
 
           <section className="mt-6">
             <h2 className="text-lg font-semibold text-slate-900">

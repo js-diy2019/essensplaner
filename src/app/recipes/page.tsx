@@ -72,6 +72,18 @@ export default async function RecipesPage() {
                       {recipe.description}
                     </p>
                   ) : null}
+                  {recipe.tags.length > 0 ? (
+                    <ul className="mt-2 flex flex-wrap gap-1.5">
+                      {recipe.tags.map((tag) => (
+                        <li
+                          key={tag}
+                          className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700"
+                        >
+                          {tag}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                   <p className="mt-2 text-xs text-slate-500">
                     {formatServings(recipe.defaultServings)}{" "}
                     {recipe.servingsLabel} · geändert am{" "}

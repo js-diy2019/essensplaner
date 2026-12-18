@@ -79,6 +79,8 @@ function toEditorInitial(recipe: PreviewRecipeDto): RecipeEditorInitial {
       isOptional: line.isOptional,
     })),
     steps: recipe.steps.map((step) => ({ text: step.text })),
+    // Die Vorschau enthält keine Tags – beim Speichern bleiben sie leer.
+    tags: [],
   };
 }
 

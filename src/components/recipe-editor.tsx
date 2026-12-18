@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { flattenZodIssues } from "@/lib/validation/auth";
 import { recipeInputSchema } from "@/lib/validation/recipe";
 
@@ -42,6 +42,8 @@ export type RecipeEditorInitial = {
     isOptional: boolean;
   }>;
   steps: Array<{ text: string }>;
+  /** Vorhandene Tags beim Bearbeiten (optional, M3). */
+  tags?: string[];
 };
 
 const emptyLine = (): LineDraft => ({
@@ -141,6 +143,9 @@ export function RecipeEditor({
   );
   const [sourceUrl, setSourceUrl] = useState(initial?.sourceUrl ?? "");
   const [sourceName, setSourceName] = useState(initial?.sourceName ?? "");
+  const [tagList, setTagList] = useState<string[]>(initial?.tags ?? []);
+  const [tagDraft, setTagDraft] = useState("");
+  const [tagSuggestions, setTagSuggestions] = useState<string[]>([]);
   const [lines, setLines] = useState<LineDraft[]>(
     initial && initial.ingredientLines.length > 0
       ? initial.ingredientLines.map((l) => ({
@@ -198,6 +203,54 @@ export function RecipeEditor({
     setSteps((prev) => prev.filter((_, i) => i !== index));
   }
 
+  // Haushalts-Tags als Vorschläge (nur lesend; Fehler sind unkritisch).
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/tags")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { tags?: string[] } | null) => {
+        if (!cancelled && Array.isArray(data?.tags)) {
+          setTagSuggestions(data.tags);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function addTag(raw: string) {
+    const name = raw.trim();
+    setTagDraft("");
+    if (name === "") return;
+    if (name.length > 40) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        tags: ["Tag höchstens 40 Zeichen."],
+      }));
+      return;
+    }
+    if (tagList.length >= 20) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        tags: ["Höchstens 20 Tags pro Rezept."],
+      }));
+      return;
+    }
+    const normalized = name.toLowerCase();
+    if (tagList.some((tag) => tag.trim().toLowerCase() === normalized)) {
+      setFieldErrors((prev) => ({ ...prev, tags: [] }));
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, tags: [] }));
+    setTagList((prev) => [...prev, name]);
+  }
+
+  function removeTag(name: string) {
+    setTagList((prev) => prev.filter((tag) => tag !== name));
+    setFieldErrors((prev) => ({ ...prev, tags: [] }));
+  }
+
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
@@ -233,6 +286,7 @@ export function RecipeEditor({
         };
       }),
       steps: stepMap.map((i) => ({ text: steps[i].text })),
+      tags: tagList,
     };
 
     const parsed = recipeInputSchema.safeParse(payload);
@@ -419,6 +473,69 @@ export function RecipeEditor({
           />
           <FieldErrors messages={fieldErrors.sourceName} />
         </div>
+      </section>
+
+      {/* Tags (M3) */}
+      <section className="space-y-2">
+        <div>
+          <label
+            htmlFor="recipe-tags-input"
+            className="block text-sm font-medium text-slate-700"
+          >
+            Tags (optional)
+          </label>
+          <div className="mt-1 flex gap-2">
+            <input
+              id="recipe-tags-input"
+              list="recipe-tag-suggestions"
+              value={tagDraft}
+              onChange={(event) => setTagDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  addTag(tagDraft);
+                }
+              }}
+              placeholder="z. B. schnell, vegetarisch"
+              aria-invalid={hasError("tags") || undefined}
+              className="block w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <button
+              type="button"
+              onClick={() => addTag(tagDraft)}
+              className="shrink-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              Hinzufügen
+            </button>
+          </div>
+          <datalist id="recipe-tag-suggestions">
+            {tagSuggestions.map((suggestion) => (
+              <option key={suggestion} value={suggestion} />
+            ))}
+          </datalist>
+          <FieldErrors messages={fieldErrors.tags} />
+        </div>
+
+        {tagList.length > 0 ? (
+          <ul className="flex flex-wrap gap-1.5">
+            {tagList.map((tag) => (
+              <li
+                key={tag}
+                className="flex items-center gap-1 rounded-full bg-indigo-50 py-0.5 pl-2.5 pr-1.5 text-sm font-medium text-indigo-700"
+              >
+                {tag}
+                <button
+                  type="button"
+                  onClick={() => removeTag(tag)}
+                  aria-label={`Tag ${tag} entfernen`}
+                  className="flex h-5 w-5 items-center justify-center rounded-full text-indigo-500 hover:bg-indigo-100 hover:text-indigo-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </section>
 
       {/* Zutaten */}
