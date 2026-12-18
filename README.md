@@ -64,9 +64,60 @@ ausschließlich gegen die Testdatenbank.
 | `pnpm test:e2e`    | End-to-End-Tests (Playwright)                     |
 | `pnpm db:generate` | Migrationen aus dem Schema erzeugen               |
 | `pnpm db:migrate`  | Migrationen auf die Datenbank anwenden             |
+| `pnpm db:backfill` | Kanonische Quell-URLs bestehender Rezepte setzen (idempotent, `--dry-run` möglich) |
 | `./scripts/backup.sh`   | Täglicher Dump + Rotation (7 täglich / 4 wöchentlich) |
 | `./scripts/restore.sh`  | Dump in eine Zieldatenbank wiederherstellen       |
 | `./scripts/deploy.sh`   | Ein-Befehl-Deploy auf dem VPS (mit Healthcheck)   |
+
+## Portionsrechnung, Tags & Favoriten (M3)
+
+**Portionen (Detailansicht).** Über das Zahlenfeld, die Plus/Minus-Schalter,
+die Schnellfaktoren (½×/1×/2×) oder „Original“ wird die Menge sofort neu
+berechnet – reine Anzeige im Browser, **kein** Speichern, nach dem Neuladen
+gilt wieder der gespeicherte Standard. Es gilt:
+
+- Faktor = Zielmenge ÷ Standardmenge; nur Zutatenzeilen mit einer
+  eindeutig erkannten Menge werden skaliert.
+- Bereiche und Alternativen („1–2 Tomaten“), Zeilen ohne Menge, die
+  Zutatenbeschreibung, der Titel, die Zutatenliste als Text, alle
+  Zubereitungsschritte sowie Garzeiten und Temperaturen bleiben **unverändert**
+  (Hinweis steht auch in der Oberfläche unter den Zutaten).
+- Zahlen werden als echte Werte gerechnet (decimal.js), ohne Zwischenrundung.
+  Angezeigt werden höchstens drei Nachkommastellen; überzählige Nullen
+  entfallen. Ist eine Rundung nötig, steht ein „ca.“ davor – es gibt nie
+  „0“ als irreführende Anzeige.
+- Es wird **nur** zwischen Gramm↔Kilogramm und Milliliter↔Liter umgerechnet,
+  und erst ab 1.000 Einheiten. Keine Umrechnung zwischen Masse und Volumen
+  (kein EL/TL/„Dichte“/Cups), keine intelligente Rundung von Eiern oder
+  Dosen, keine Skalierung von Bereichen.
+- Beispiel: 250 g bei4 Portionen →8 Portionen =500 g → nach „Original“
+  wieder250 g.
+
+**Tags.** Optional bis zu20 Tags pro Rezept, je maximal40 Zeichen, ohne
+Steuerzeichen. Verglichen wird nach Trimmen und Kleinschreibung („Vegan“ =
+„vegan“ = „ vegan “); die Anzeigeform des Haushalts-Tags bleibt erhalten.
+Tags sind haushaltsbezogen, werden innerhalb der Rezepttransaktion angelegt
+und bestehen auch weiter, wenn kein Rezept sie mehr nutzt (kein
+Aufräum-Job).
+
+**Suche & Filter (Übersicht).** `?q=` sucht case-insensitiv über Titel,
+Beschreibung und Zutatennamen (auch Umlauten), `?tag=` filtert exakt nach
+normalisiertem Tag, `?favorite=true` nur auf eigene Favoriten – alles
+UND-verknüpft; leere Filter werden ignoriert. Reihenfolge bleibt „zuletzt
+geändert“ absteigend.
+
+**Favoriten.** Persönlich je Benutzer (nicht im Haushalt geteilt),
+gesetzt über den Stern-Button bzw. `PUT/DELETE /api/recipes/{id}/favorite`
+(idempotent, `{isFavorite}`).
+
+**Duplikate beim Import.** Beim Speichern wird die kanonische Quell-URL
+geprüft (Tracking-Parameter wie `utm_*`/`fbclid`/`gclid` und Fragmente
+entfernen, Standardports/Trailing-Slash normalisieren, andere Parameter der
+Reihenfolge nach behalten; Titel allein zählt nicht). Existiert die Quelle
+bereits, antwortet die API mit `409 DUPLICATE_SOURCE` samt Kandidaten; die
+UI bietet „Vorhandenes Rezept öffnen“, „Trotzdem als Kopie speichern“ (das
+Flag `allowDuplicateSource: true` gilt nur für diese Anfrage) und
+„Abbrechen“. Rezepte ohne Quell-URL sind nie betroffen.
 
 ## Tests
 

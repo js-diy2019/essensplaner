@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Manueller Akzeptanztest (M1 + M2) gegen eine laufende Instanz.
+# Manueller Akzeptanztest (M1 + M2 + M3) gegen eine laufende Instanz.
 #
 #   BASE_URL=https://domain.tld ./scripts/acceptance.sh
 #   SMOKE_IMPORT_URL=https://…/rezept.html ./scripts/acceptance.sh   # optional
 #
 # Prüft ohne Browser: Healthcheck, Anonym-Weiterleitung, Registrierung,
-# Login, Rezept-CRUD über die API, Import-API (401 anonym, kontrollierte
-# Ablehnung interner URLs) und – wenn SMOKE_IMPORT_URL gesetzt ist –
-# eine vollständige Import-Vorschau OHNE DB-Eintrag. Aufräumen am Ende.
-# Exit-Code 0 = alle Checks grün.
+# Login, Rezept-CRUD über die API, M3 (Tags, Suche/Filter, Favoriten,
+# Duplikat-409 + allowDuplicateSource), Import-API (401 anonym,
+# kontrollierte Ablehnung interner URLs) und – wenn SMOKE_IMPORT_URL
+# gesetzt ist – eine vollständige Import-Vorschau OHNE DB-Eintrag.
+# Aufräumen am Ende. Exit-Code 0 = alle Checks grün.
 set -u
 
 BASE_URL="${BASE_URL:-http://localhost:3000}"
@@ -36,7 +37,10 @@ try:
     data = json.load(sys.stdin)
     for key in sys.argv[1].split("."):
         data = data[key]
-    print(data if data is not None else "")
+    if isinstance(data, bool):
+        print("true" if data else "false")
+    else:
+        print(data if data is not None else "")
 except Exception:
     pass
 ' "$1"
@@ -117,6 +121,84 @@ code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_cod
   "$BASE_URL/api/recipes/$RECIPE_ID" || echo 000)
 check "GET /api/recipes/{id}" 200 "$code"
 
+# --- 6b. M3: Tags am Rezept (Anzeigeform + Normalisierung) ---
+RECIPE_JSON_TAGS="{\"title\":\"Akzeptanz-Tag-Rezept\",\"description\":\"\",
+  \"defaultServings\":2,\"servingsLabel\":\"Portionen\",\"sourceUrl\":\"\",\"sourceName\":\"\",
+  \"ingredientLines\":[{\"quantity\":\"1\",\"unit\":\"\",\"ingredientName\":\"Ei\"}],
+  \"steps\":[{\"text\":\"Rühren.\"}],
+  \"tags\":[\"Skript\",\" skript \",\"Veggie\"]}"
+body=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -X POST "$BASE_URL/api/recipes" \
+  -H 'Content-Type: application/json' -d "$RECIPE_JSON_TAGS" || echo '{}')
+TAG_RECIPE_ID=$(json_field recipe.id <<<"$body")
+tags_json=$(json_field recipe.tags <<<"$body")
+if [ "$tags_json" = "['Skript', 'Veggie']" ] || [ "$tags_json" = '["Skript", "Veggie"]' ]; then
+  PASS=$((PASS + 1)); printf '  ok    Tags normalisiert + dedupliziert (%s)\n' "$tags_json"
+else
+  FAIL=$((FAIL + 1)); printf '  FEHLER Tags (erwartet Skript+Veggie, bekam %s)\n' "$tags_json"
+fi
+
+# --- 6c. M3: Suche, Tag-Filter, Favoritenfilter (UND) ---
+count=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" "$BASE_URL/api/recipes?q=AKZEPTANZ-tag" | \
+  python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("recipes",[])))' 2>/dev/null || echo '?')
+check "Suche q=AKZEPTANZ-tag →1 Treffer" 1 "$count"
+count=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" "$BASE_URL/api/recipes?tag=SKRIPT" | \
+  python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("recipes",[])))' 2>/dev/null || echo '?')
+check "Tag-Filter (case-insensitiv normalisiert) →1 Treffer" 1 "$count"
+count=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" "$BASE_URL/api/recipes?q=gibtsicherlichnicht" | \
+  python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("recipes",[])))' 2>/dev/null || echo '?')
+check "Suche ohne Treffer →0" 0 "$count"
+
+# --- 6d. M3: Persönliche Favoriten (idempotent) ---
+code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_code}' -X PUT \
+  "$BASE_URL/api/recipes/$RECIPE_ID/favorite" || echo 000)
+check "PUT favorite →200" 200 "$code"
+fav=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -X PUT \
+  "$BASE_URL/api/recipes/$RECIPE_ID/favorite" | json_field isFavorite)
+check "PUT favorite idempotent → isFavorite=true" true "$fav"
+count=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" "$BASE_URL/api/recipes?favorite=true" | \
+  python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("recipes",[])))' 2>/dev/null || echo '?')
+check "Favoritenfilter →1 Treffer" 1 "$count"
+fav=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -X DELETE \
+  "$BASE_URL/api/recipes/$RECIPE_ID/favorite" | json_field isFavorite)
+check "DELETE favorite → isFavorite=false" false "$fav"
+
+# --- 6e. M3: Duplikat-409 mit Kandidaten + allowDuplicateSource ---
+DUP_URL='https://example.de/akzeptanz-duplikat'
+DUP_A="{\"title\":\"Duplikat A\",\"description\":\"\",\"defaultServings\":2,
+  \"servingsLabel\":\"Portionen\",\"sourceUrl\":\"$DUP_URL\",\"sourceName\":\"\",
+  \"ingredientLines\":[{\"quantity\":\"1\",\"unit\":\"\",\"ingredientName\":\"Ei\"}],
+  \"steps\":[{\"text\":\"Rühren.\"}]}"
+body=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -X POST "$BASE_URL/api/recipes" \
+  -H 'Content-Type: application/json' -d "$DUP_A" || echo '{}')
+DUP_ID_A=$(json_field recipe.id <<<"$body")
+if [ -n "$DUP_ID_A" ]; then
+  PASS=$((PASS + 1)); printf '  ok    erstes Rezept mit Quelle angelegt\n'
+else
+  FAIL=$((FAIL + 1)); printf '  FEHLER erstes Duplikat-Rezept (Antwort: %s)\n' "$body"
+fi
+DUP_B="${DUP_A/Duplikat A/Duplikat B}"
+headers=$(mktemp)
+code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -D "$headers" -o /tmp/acc_dup_body \
+  -w '%{http_code}' -X POST "$BASE_URL/api/recipes" \
+  -H 'Content-Type: application/json' -d "$DUP_B" || echo 000)
+check "zweites POST gleiche Quelle →409" 409 "$code"
+dup_code=$(json_field error.code </tmp/acc_dup_body)
+check "Fehlercode DUPLICATE_SOURCE" DUPLICATE_SOURCE "$dup_code"
+dup_cand=$(python3 -c 'import json; d=json.load(open("/tmp/acc_dup_body")); print(d.get("error",{}).get("candidates",[{}])[0].get("id",""))' 2>/dev/null || echo '')
+check "Kandidat enthält die bestehende id" "$DUP_ID_A" "$dup_cand"
+rm -f "$headers" /tmp/acc_dup_body
+DUP_C="${DUP_B/Duplikat B/Duplikat C},\"allowDuplicateSource\":true"
+# allowDuplicateSource als separates Feld ergänzen (JSON-baustein):
+DUP_C=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); d["title"]="Duplikat C"; d["allowDuplicateSource"]=True; print(json.dumps(d))' "$DUP_B")
+body=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -X POST "$BASE_URL/api/recipes" \
+  -H 'Content-Type: application/json' -d "$DUP_C" || echo '{}')
+DUP_ID_C=$(json_field recipe.id <<<"$body")
+if [ -n "$DUP_ID_C" ]; then
+  PASS=$((PASS + 1)); printf '  ok    allowDuplicateSource: true →201 (Kopie)\n'
+else
+  FAIL=$((FAIL + 1)); printf '  FEHLER Kopie mit allowDuplicateSource (Antwort: %s)\n' "$body"
+fi
+
 # --- 7. Import-Review: interne URL kontrolliert abgelehnt (ohne Netzwerk) ---
 code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_code}' -X POST \
   "$BASE_URL/api/recipes/import/preview" \
@@ -142,10 +224,16 @@ if [ -n "$SMOKE_IMPORT_URL" ]; then
   check "Vorschau ohne DB-Eintrag" "$count_before" "$count_after"
 fi
 
-# --- 9. Aufräumen: Rezept löschen ---
+# --- 9. Aufräumen: Rezepte löschen (Cascade räumt Tags/Favoriten ab) ---
 code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_code}' -X DELETE \
   "$BASE_URL/api/recipes/$RECIPE_ID" || echo 000)
 check "DELETE /api/recipes/{id}" 200 "$code"
+for cleanup_id in "$TAG_RECIPE_ID" "$DUP_ID_A" "$DUP_ID_C"; do
+  if [ -n "$cleanup_id" ]; then
+    curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '' -X DELETE \
+      "$BASE_URL/api/recipes/$cleanup_id" || true
+  fi
+done
 
 echo
 if [ "$FAIL" -eq 0 ]; then

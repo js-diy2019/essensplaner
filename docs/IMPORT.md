@@ -172,6 +172,40 @@ Jeder Adapter muss mit einer **lokalen HTML-Fixture** unter
 - Cheerio parst serverseitig; kein JS-Ausführung, kein Nachladen externer
   Ressourcen.
 
+## Duplikaterkennung (M3)
+
+Beim Speichern (sowie lesend in der Vorschau) vergleicht der Server die
+**kanonische Quell-URL**:
+
+* `http`/`https` werden akzeptiert (andere Schemata nie als Treffer),
+  Host wird kleingeschrieben, Standardports (`:80`/`:443`) fallen weg,
+  das Fragment entfällt, Trailing-Slash am Pfad wird normalisiert.
+* Tracking-Parameter (`utm_*`, `fbclid`, `gclid`) werden entfernt; alle
+  übrigen Query-Parameter bleiben **in ihrer Originalreihenfolge** erhalten.
+* Gilt: gleiche kanonische URL = Duplikat; der Titel allein zählt nicht;
+  Rezepte ohne Quell-URL sind nie betroffen. Es werden **nie** bestehende
+  Rezepte aktualisiert oder überschrieben.
+
+**API.** `POST /api/recipes` antwortet bei Treffer mit `409` und
+
+```json
+{ "error": { "code": "DUPLICATE_SOURCE", "message": "…",
+             "candidates": [{ "id": "…", "title": "…", "sourceUrl": "…" }] } }
+```
+
+zusätzlich einem `Location`-Header auf den ersten Kandidaten. Erst der
+erneute Versuch mit `"allowDuplicateSource": true` im Körper speichert die
+Kopie – das Flag gilt nur für diese eine Anfrage und wird nie persistiert.
+
+**UI.** Die Vorschau zeigt einen lesenden Hinweis („Möglicherweise bereits
+vorhanden“) mit „Vorhandenes Rezept öffnen“; Bearbeiten bleibt möglich.
+Beim Speichern öffnet ein Dialog die drei Aktionen „Vorhandenes Rezept
+öffnen“, „Trotzdem als Kopie speichern“ und „Abbrechen“.
+
+**Prüfung.** `tests/unit/duplicate.test.ts` (Kanonisierung) und
+`tests/integration/import-duplicates.test.ts` (Vorschau-Kandidaten,
+`409`, Flag, Haushaltsgrenzen); E2E in `tests/e2e/m3-flow.spec.ts`.
+
 ## Tests
 
 - Extraktor-, Zutaten-, Normalisierungs- und Service-Tests arbeiten mit
