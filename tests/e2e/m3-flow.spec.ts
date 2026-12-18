@@ -151,7 +151,10 @@ test("Tag zu Rezept hinzufügen, danach über Suche und Favoritenfilter finden",
       .getByRole("button", { name: "Favorit entfernen" }),
   ).toBeVisible();
 
-  await page.getByLabel("Nur Favoriten").check();
+  // Checkbox umschalten und die dadurch entstehende URL abwarten
+  // (kontrollierte React-Checkbox + Server-Navigation):
+  await page.getByLabel("Nur Favoriten").click();
+  await page.waitForURL(/favorite=true/);
   await expect(page.getByRole("link", { name: /Bunter Salat/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Kürbissuppe/ })).toHaveCount(0);
 
@@ -191,7 +194,7 @@ test("Portionen verändern, Mengen prüfen, auf Standard zurücksetzen, danach n
 
   // ---- Ungültige Eingabe: verständlicher Hinweis, Anzeige bleibt ----
   await portionsInput.fill("-5");
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByText("Bitte eine gültige Menge")).toBeVisible();
   await expect(page.getByText("187,5 g", { exact: true })).toBeVisible();
 
   // ---- Zurücksetzen auf das Original ----
