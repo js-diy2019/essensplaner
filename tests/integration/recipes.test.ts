@@ -80,7 +80,14 @@ async function createRecipeAs(
   payload: unknown = sampleRecipe,
 ): Promise<{ id: string; status: number }> {
   sessionState.user = user;
-  const response = await listPost(jsonRequest("POST", payload));
+  // M3: Die Tests legen bewusst mehrfach dieselbe Quell-URL an – das
+  // pro Anfrage gesetzte Flag erlaubt die Kopie (wird nie persistiert).
+  const response = await listPost(
+    jsonRequest("POST", {
+      allowDuplicateSource: true,
+      ...(payload as Record<string, unknown>),
+    }),
+  );
   const body = await response.json();
   return { id: body.recipe?.id, status: response.status };
 }

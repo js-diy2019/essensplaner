@@ -43,10 +43,18 @@ type PreviewRecipeDto = {
   steps: Array<{ text: string }>;
 };
 
+type DuplicateCandidateDto = {
+  id: string;
+  title: string;
+  sourceUrl: string | null;
+};
+
 type PreviewResponse = {
   recipe: PreviewRecipeDto;
   extractor: string;
   warnings: WarningDto[];
+  /** M3 AP6: nur lesende Hinweise, kein Speichern/Anlegen. */
+  duplicateCandidates: DuplicateCandidateDto[];
 };
 
 const EXTRACTOR_LABELS: Record<string, string> = {
@@ -112,6 +120,7 @@ export function ImportWizard() {
           recipe?: PreviewRecipeDto;
           extractor?: string;
           warnings?: WarningDto[];
+          duplicateCandidates?: DuplicateCandidateDto[];
           error?: { message?: string };
         } | null;
 
@@ -127,6 +136,7 @@ export function ImportWizard() {
           recipe: body.recipe,
           extractor: body.extractor ?? "json-ld",
           warnings: body.warnings ?? [],
+          duplicateCandidates: body.duplicateCandidates ?? [],
         });
       } catch {
         setErrorMessage(
@@ -220,6 +230,39 @@ export function ImportWizard() {
                   </li>
                 ))}
               </ul>
+            </section>
+          ) : null}
+
+          {preview.duplicateCandidates.length > 0 ? (
+            <section
+              aria-label="Mögliche Duplikate"
+              className="rounded-md bg-indigo-50 px-3 py-2 ring-1 ring-indigo-200"
+            >
+              <h2 className="text-sm font-semibold text-indigo-900">
+                Möglicherweise bereits vorhanden
+              </h2>
+              <p className="mt-1 text-sm text-indigo-800">
+                Für diese Quelle existiert in deinem Haushalt bereits:
+              </p>
+              <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-indigo-800">
+                {preview.duplicateCandidates.map((candidate) => (
+                  <li key={candidate.id}>
+                    <Link
+                      href={`/recipes/${candidate.id}`}
+                      className="font-medium underline"
+                    >
+                      {candidate.title}
+                    </Link>{" "}
+                    <span className="text-xs text-indigo-600">
+                      – Vorhandenes Rezept öffnen
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1 text-xs text-indigo-700">
+                Du kannst das Rezept trotzdem bearbeiten und als Kopie
+                speichern.
+              </p>
             </section>
           ) : null}
 

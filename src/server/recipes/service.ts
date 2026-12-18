@@ -11,6 +11,8 @@ import {
   tags,
 } from "@/server/db/schema";
 import type { RecipeInput } from "@/lib/validation/recipe";
+import { duplicateSourceUrl } from "@/server/import/duplicate";
+import { canonicalizeSourceUrl } from "@/lib/recipes/canonical-url";
 import type { Database } from "@/server/db";
 
 /**
@@ -593,6 +595,34 @@ export async function updateRecipe(
 
   if (!updated) return null;
   return getRecipe(userId, recipeId);
+}
+
+/**
+ * M3 AP6: Rezepte des Haushalts mit derselben kanonischen Quell-URL –
+ * nur lesend (Vorschau-Hinweise,409-Prüfung), keine DB-Schreibzugriffe.
+ */
+export async function findDuplicateSourceCandidates(
+  userId: string,
+  sourceUrl: string | null,
+): Promise<Array<{ id: string; title: string; sourceUrl: string | null }>> {
+  if (canonicalizeSourceUrl(sourceUrl) === null) return [];
+  const db = getDb();
+  const householdIds = await householdIdsForUser(db, userId);
+  if (householdIds.length === 0) return [];
+
+  const rows = await db
+    .select({
+      id: recipes.id,
+      title: recipes.title,
+      sourceUrl: recipes.sourceUrl,
+    })
+    .from(recipes)
+    .where(inArray(recipes.householdId, householdIds));
+
+  if (duplicateSourceUrl(rows, sourceUrl) === null) return [];
+  return rows.filter(
+    (row) => duplicateSourceUrl([row], sourceUrl) !== null,
+  );
 }
 
 /** Rezept löschen (Zutaten und Schritte folgen über Cascade). */

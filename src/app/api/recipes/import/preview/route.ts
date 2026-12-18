@@ -2,6 +2,7 @@ import { z } from "zod";
 import { apiError, apiJson } from "@/lib/api";
 import { flattenZodIssues } from "@/lib/validation/auth";
 import { getSessionUser } from "@/server/auth/session";
+import { findDuplicateSourceCandidates } from "@/server/recipes/service";
 import { buildImportPreview } from "@/server/import/import-service";
 import { ImportError } from "@/server/import/types";
 
@@ -48,7 +49,13 @@ export async function POST(request: Request) {
 
   try {
     const preview = await buildImportPreview(user.id, parsed.data.url);
-    return apiJson(preview);
+    // M3 AP6: nur lesende Duplikat-Kandidaten (kein DB-Eintrag, keine
+    // Blockade – Bearbeiten bleibt möglich).
+    const duplicateCandidates = await findDuplicateSourceCandidates(
+      user.id,
+      parsed.data.url,
+    );
+    return apiJson({ ...preview, duplicateCandidates });
   } catch (error) {
     if (error instanceof ImportError) {
       // Nur kontrollierter Code + Meldung – keine Details/Stacktraces.

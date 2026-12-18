@@ -146,6 +146,11 @@ export function RecipeEditor({
   const [tagList, setTagList] = useState<string[]>(initial?.tags ?? []);
   const [tagDraft, setTagDraft] = useState("");
   const [tagSuggestions, setTagSuggestions] = useState<string[]>([]);
+  // M3 AP6:409 DUPLICATE_SOURCE – Kandidaten plus der letzte Spendeversuch.
+  const [duplicate, setDuplicate] = useState<{
+    candidates: Array<{ id: string; title: string; sourceUrl: string | null }>;
+    pending: { payload: Record<string, unknown>; lineMap: number[]; stepMap: number[] };
+  } | null>(null);
   const [lines, setLines] = useState<LineDraft[]>(
     initial && initial.ingredientLines.length > 0
       ? initial.ingredientLines.map((l) => ({
@@ -299,53 +304,94 @@ export function RecipeEditor({
     }
 
     setFieldErrors({});
-    startTransition(async () => {
-      try {
-        const response = await fetch(
-          mode === "create" ? "/api/recipes" : `/api/recipes/${recipeId}`,
-          {
-            method: mode === "create" ? "POST" : "PATCH",
-            headers: { "Content-Type": "application/json" },
-            // Rohwerte senden – die Validierung (inkl. Normalisierung)
-            // erfolgt serverseitig mit demselben Schema.
-            body: JSON.stringify(payload),
-          },
-        );
+    startTransition(() => performSave(payload, lineMap, stepMap));
+  }
 
-        if (response.ok) {
-          const data = (await response.json()) as {
-            recipe?: { id: string };
-          };
-          const targetId = data.recipe?.id ?? recipeId;
-          router.push(`/recipes/${targetId}`);
-          router.refresh();
-          return;
-        }
+  /**
+   * Speichervorgang (M3):409 DUPLICATE_SOURCE öffnet den Dialog mit den
+   * Kandidaten; „Trotzdem als Kopie speichern“ ruft diese Funktion mit
+   * allowDuplicateSource erneut auf.
+   */
+  async function performSave(
+    payload: Record<string, unknown>,
+    lineMap: number[],
+    stepMap: number[],
+  ) {
+    try {
+      const response = await fetch(
+        mode === "create" ? "/api/recipes" : `/api/recipes/${recipeId}`,
+        {
+          method: mode === "create" ? "POST" : "PATCH",
+          headers: { "Content-Type": "application/json" },
+          // Rohwerte senden – die Validierung (inkl. Normalisierung)
+          // erfolgt serverseitig mit demselben Schema.
+          body: JSON.stringify(payload),
+        },
+      );
 
-        const body = (await response.json().catch(() => null)) as {
-          error?: {
-            message?: string;
-            fields?: Record<string, string[]>;
-          };
-        } | null;
-
-        if (response.status === 422 && body?.error?.fields) {
-          setFieldErrors(
-            remapFieldErrors(body.error.fields, lineMap, stepMap),
-          );
-          setFormError(
-            body.error.message ?? "Bitte prüfe die markierten Felder.",
-          );
-          return;
-        }
-
-        setFormError(
-          body?.error?.message ?? "Speichern ist fehlgeschlagen.",
-        );
-      } catch {
-        setFormError("Speichern ist fehlgeschlagen. Bitte erneut versuchen.");
+      if (response.ok) {
+        const data = (await response.json()) as {
+          recipe?: { id: string };
+        };
+        const targetId = data.recipe?.id ?? recipeId;
+        router.push(`/recipes/${targetId}`);
+        router.refresh();
+        return;
       }
-    });
+
+      const body = (await response.json().catch(() => null)) as {
+        error?: {
+          code?: string;
+          message?: string;
+          fields?: Record<string, string[]>;
+          candidates?: Array<{
+            id: string;
+            title: string;
+            sourceUrl?: string | null;
+          }>;
+        };
+      } | null;
+
+      if (response.status === 422 && body?.error?.fields) {
+        setFieldErrors(
+          remapFieldErrors(body.error.fields, lineMap, stepMap),
+        );
+        setFormError(
+          body.error.message ?? "Bitte prüfe die markierten Felder.",
+        );
+        return;
+      }
+
+      // M3 AP6: vorhandene Quelle → Dialog statt Fehlermeldung.
+      if (response.status === 409 && body?.error?.code === "DUPLICATE_SOURCE") {
+        setFormError(null);
+        setDuplicate({
+          candidates: (body.error.candidates ?? []).map((candidate) => ({
+            id: candidate.id,
+            title: candidate.title,
+            sourceUrl: candidate.sourceUrl ?? null,
+          })),
+          pending: { payload, lineMap, stepMap },
+        });
+        return;
+      }
+
+      setFormError(
+        body?.error?.message ?? "Speichern ist fehlgeschlagen.",
+      );
+    } catch {
+      setFormError("Speichern ist fehlgeschlagen. Bitte erneut versuchen.");
+    }
+  }
+
+  /** M3 AP6: ausdrücklich als Kopie speichern (Flag wird nie persistiert). */
+  function saveAsDuplicate() {
+    if (!duplicate || pending) return;
+    const { payload, lineMap, stepMap } = duplicate.pending;
+    setDuplicate(null);
+    startTransition(() =>
+      performSave({ ...payload, allowDuplicateSource: true }, lineMap, stepMap),
+    );
   }
 
   const inputClass =
@@ -796,6 +842,77 @@ export function RecipeEditor({
                 : "Änderungen speichern"))}
         </button>
       </div>
+      {/* M3 AP6: Duplikatdialog beim Speichern */}
+      {duplicate ? (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="duplicate-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
+            <h2
+              id="duplicate-dialog-title"
+              className="text-lg font-semibold text-slate-900"
+            >
+              Rezept möglicherweise bereits vorhanden
+            </h2>
+            <p className="mt-2 text-sm text-slate-600">
+              Für diese Quelle existiert in deinem Haushalt bereits:
+            </p>
+            <ul className="mt-3 space-y-2">
+              {duplicate.candidates.map((candidate) => (
+                <li
+                  key={candidate.id}
+                  className="rounded-md bg-slate-50 px-3 py-2 text-sm"
+                >
+                  <Link
+                    href={`/recipes/${candidate.id}`}
+                    className="font-medium text-indigo-600 underline"
+                  >
+                    {candidate.title}
+                  </Link>
+                  {candidate.sourceUrl ? (
+                    <span className="mt-0.5 block truncate text-xs text-slate-500">
+                      {candidate.sourceUrl}
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            <div className="mt-5 flex flex-col gap-2 sm:flex-row-reverse">
+              <button
+                type="button"
+                onClick={() => {
+                  const first = duplicate.candidates[0];
+                  if (first) {
+                    setDuplicate(null);
+                    router.push(`/recipes/${first.id}`);
+                  }
+                }}
+                className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+              >
+                Vorhandenes Rezept öffnen
+              </button>
+              <button
+                type="button"
+                onClick={saveAsDuplicate}
+                disabled={pending}
+                className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+              >
+                Trotzdem als Kopie speichern
+              </button>
+              <button
+                type="button"
+                onClick={() => setDuplicate(null)}
+                className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                Abbrechen
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </form>
   );
 }

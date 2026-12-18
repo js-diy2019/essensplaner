@@ -3,7 +3,11 @@ import { apiError, apiJson } from "@/lib/api";
 import { flattenZodIssues } from "@/lib/validation/auth";
 import { recipeInputSchema } from "@/lib/validation/recipe";
 import { getSessionUser } from "@/server/auth/session";
-import { createRecipe, listRecipes } from "@/server/recipes/service";
+import {
+  createRecipe,
+  findDuplicateSourceCandidates,
+  listRecipes,
+} from "@/server/recipes/service";
 
 /**
  * GET /api/recipes – Rezepte des eigenen Haushalts (sortiert nach Änderung).
@@ -41,6 +45,13 @@ export async function POST(request: Request) {
     return apiError(400, "INVALID_JSON", "Ungültige Anfrage.");
   }
 
+  // M3 AP6: „Trotzdem als Kopie speichern“ wird pro Anfrage gesetzt und
+  // nie persistiert.
+  const allowDuplicateSource =
+    typeof body === "object" &&
+    body !== null &&
+    (body as { allowDuplicateSource?: unknown }).allowDuplicateSource === true;
+
   const parsed = recipeInputSchema.safeParse(body);
   if (!parsed.success) {
     return apiError(
@@ -49,6 +60,30 @@ export async function POST(request: Request) {
       "Bitte prüfe die Eingaben.",
       flattenZodIssues(parsed.error),
     );
+  }
+
+  // M3 AP6: gleiche kanonische Quelle bereits vorhanden →409 mit
+  // Kandidaten, sofern nicht ausdrücklich als Kopie gespeichert wird.
+  if (!allowDuplicateSource) {
+    const candidates = await findDuplicateSourceCandidates(
+      user.id,
+      parsed.data.sourceUrl ?? null,
+    );
+    if (candidates.length > 0) {
+      const headers: HeadersInit = {};
+      const firstUrl = candidates[0].sourceUrl;
+      if (firstUrl) headers.Location = firstUrl;
+      return NextResponse.json(
+        {
+          error: {
+            code: "DUPLICATE_SOURCE",
+            message: "Ein Rezept mit dieser Quelle ist bereits vorhanden.",
+            candidates,
+          },
+        },
+        { status: 409, headers },
+      );
+    }
   }
 
   let recipe;
