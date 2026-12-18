@@ -16,6 +16,7 @@
     "test:e2e": "playwright test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "db:backfill": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/backfill-source-url.ts",
     "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
