@@ -85,7 +85,9 @@ async function createSimpleRecipe(
 
   if (options.tag) {
     await page.getByLabel("Tags (optional)").fill(options.tag);
-    await page.getByRole("button", { name: "Hinzufügen" }).click();
+    await page
+      .getByRole("button", { name: "Hinzufügen", exact: true })
+      .click();
     await expect(
       page.getByRole("listitem").filter({ hasText: options.tag }).first(),
     ).toBeVisible();
@@ -131,7 +133,7 @@ test("Tag zu Rezept hinzufügen, danach über Suche und Favoritenfilter finden",
   await expect(page.getByRole("link", { name: /Kürbissuppe/ })).toBeVisible();
 
   // ---- Tag-Filter ----
-  await page.getByLabel("Tag").selectOption("herbst");
+  await page.getByLabel("Tag", { exact: true }).selectOption("herbst");
   await expect(page.getByRole("link", { name: /Bunter Salat/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Kürbissuppe/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Filter zurücksetzen" }).click();
@@ -167,7 +169,7 @@ test("Portionen verändern, Mengen prüfen, auf Standard zurücksetzen, danach n
   await createSimpleRecipe(page, "Kuchenteig");
 
   // ---- Standard (4 Portionen) ----
-  const portionsInput = page.getByLabel("Portionen");
+  const portionsInput = page.getByLabel("Portionen", { exact: true });
   await expect(portionsInput).toHaveValue("4");
   await expect(page.getByText("250 g", { exact: true })).toBeVisible();
 
@@ -202,7 +204,9 @@ test("Portionen verändern, Mengen prüfen, auf Standard zurücksetzen, danach n
   await portionsInput.fill("8");
   await expect(page.getByText("500 g", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel("Portionen")).toHaveValue("4");
+  await expect(
+    page.getByLabel("Portionen", { exact: true }),
+  ).toHaveValue("4");
   await expect(page.getByText("250 g", { exact: true })).toBeVisible();
 
   // Hinweis unter der Zutatenliste:
