@@ -1,0 +1,44 @@
+# Local development stack: PostgreSQL (dev) + PostgreSQL (separate test DB).
+# Usage:  docker compose up -d
+# The test container is intentionally a second server with its own volume so
+# tests can never touch development data.
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: essensplaner-postgres
+    environment:
+      POSTGRES_USER: essensplaner
+      POSTGRES_PASSWORD: essensplaner
+      POSTGRES_DB: essensplaner
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata-dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U essensplaner -d essensplaner"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  postgres-test:
+    image: postgres:18-alpine
+    container_name: essensplaner-postgres-test
+    environment:
+      POSTGRES_USER: essensplaner
+      POSTGRES_PASSWORD: essensplaner
+      POSTGRES_DB: essensplaner_test
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata-test:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U essensplaner -d essensplaner_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata-dev:
+  pgdata-test:
