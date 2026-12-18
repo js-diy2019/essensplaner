@@ -1,7 +1,9 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, or, sql } from "drizzle-orm";
+import type { SQL, SQLWrapper } from "drizzle-orm";
 import { getDb } from "@/server/db";
 import {
   householdMembers,
+  recipeFavorites,
   recipeIngredientLines,
   recipeSteps,
   recipeTags,
@@ -26,6 +28,8 @@ export type RecipeListItem = {
   servingsLabel: string;
   /** Anzeigeformen der Rezept-Tags, alphabetisch (M3). */
   tags: string[];
+  /** Persönlicher Favorit des anfragenden Benutzers (M3). */
+  isFavorite: boolean;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -222,12 +226,132 @@ export async function listTagsForUser(userId: string): Promise<string[]> {
   return rows.map((row) => row.name);
 }
 
+/** Filter für die Rezeptliste (M3): q, Tag und Favoriten sind UND-verknüpft. */
+export type RecipeListFilters = {
+  /** Volltextsuche über Titel, Beschreibung und Zutatennamen. */
+  q?: string;
+  /** Tag (roh; wird serverseitig normalisiert). */
+  tag?: string;
+  /** Nur eigene Favoriten. */
+  favoriteOnly?: boolean;
+};
+
+/** Längenbegrenzung der Sucheingabe (längere Eingaben werden ignoriert). */
+const MAX_FILTER_Q_LENGTH = 200;
+const MAX_FILTER_TAG_LENGTH = 40;
+
+/** %, _ und Backslash für LIKE maskieren (PG-Escape: Backslash). */
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+/**
+ * Suchvergleich unabhängig von Groß/Klein und Umlauten – auch bei der
+ * C-Kollation der Test-/Produktionsdatenbank (deren lower() ist ASCII-only).
+ * Die Eingabe wird hier gefaltet, die Spalte per SQL spiegelbildlich.
+ */
+function foldForSearch(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[äöü]/g, (char) =>
+      char === "ä" ? "a" : char === "ö" ? "o" : "u",
+    );
+}
+
+/** Spaltenausdruck: gefaltetes lower + Umlautabbildung (siehe foldForSearch). */
+function foldedLike(column: SQLWrapper, pattern: string): SQL {
+  return sql`translate(lower(${column}), 'äöüÄÖÜ', 'aouAOU') LIKE ${pattern} ESCAPE '\\'`;
+}
+
+/** Favoriten-IDs des Benutzers für eine Rezeptmenge – eine Abfrage. */
+async function favoriteRecipeIds(
+  db: Database,
+  userId: string,
+  recipeIds: string[],
+): Promise<Set<string>> {
+  if (recipeIds.length === 0) return new Set();
+  const rows = await db
+    .select({ recipeId: recipeFavorites.recipeId })
+    .from(recipeFavorites)
+    .where(
+      and(
+        eq(recipeFavorites.userId, userId),
+        inArray(recipeFavorites.recipeId, recipeIds),
+      ),
+    );
+  return new Set(rows.map((row) => row.recipeId));
+}
+
 export async function listRecipes(
   userId: string,
+  filters: RecipeListFilters = {},
 ): Promise<RecipeListItem[]> {
   const db = getDb();
   const householdIds = await householdIdsForUser(db, userId);
   if (householdIds.length === 0) return [];
+
+  const conditions: SQL[] = [inArray(recipes.householdId, householdIds)];
+
+  // Volltextsuche: Titel, Beschreibung oder Zutatennamen (case-insensitiv).
+  // EXISTS statt JOIN – auch bei mehreren passenden Zutatenzeilen entsteht
+  // genau eine Ergebniszeile.
+  const q = (filters.q ?? "").trim().slice(0, MAX_FILTER_Q_LENGTH);
+  if (q !== "") {
+    const pattern = `%${escapeLikePattern(foldForSearch(q))}%`;
+    const ingredientMatch = exists(
+      db
+        .select({ one: sql`1` })
+        .from(recipeIngredientLines)
+        .where(
+          and(
+            eq(recipeIngredientLines.recipeId, recipes.id),
+            foldedLike(recipeIngredientLines.ingredientName, pattern),
+          ),
+        ),
+    );
+    const textMatch = or(
+      foldedLike(recipes.title, pattern),
+      foldedLike(recipes.description, pattern),
+      ingredientMatch,
+    );
+    if (textMatch) conditions.push(textMatch);
+  }
+
+  // Tag-Filter: exakt nach normalisierter Vergleichsform.
+  const tag = (filters.tag ?? "").trim().toLowerCase().slice(0, MAX_FILTER_TAG_LENGTH);
+  if (tag !== "") {
+    conditions.push(
+      exists(
+        db
+          .select({ one: sql`1` })
+          .from(recipeTags)
+          .innerJoin(tags, eq(recipeTags.tagId, tags.id))
+          .where(
+            and(
+              eq(recipeTags.recipeId, recipes.id),
+              eq(tags.normalizedName, tag),
+            ),
+          ),
+      ),
+    );
+  }
+
+  // Favoritenfilter: nur eigene Favoriten.
+  if (filters.favoriteOnly) {
+    conditions.push(
+      exists(
+        db
+          .select({ one: sql`1` })
+          .from(recipeFavorites)
+          .where(
+            and(
+              eq(recipeFavorites.recipeId, recipes.id),
+              eq(recipeFavorites.userId, userId),
+            ),
+          ),
+      ),
+    );
+  }
 
   const rows = await db
     .select({
@@ -240,14 +364,59 @@ export async function listRecipes(
       updatedAt: recipes.updatedAt,
     })
     .from(recipes)
-    .where(inArray(recipes.householdId, householdIds))
+    .where(and(...conditions))
     .orderBy(desc(recipes.updatedAt));
 
-  const tagsMap = await tagsForRecipes(
-    db,
-    rows.map((row) => row.id),
-  );
-  return rows.map((row) => ({ ...row, tags: tagsMap.get(row.id) ?? [] }));
+  const ids = rows.map((row) => row.id);
+  const [tagsMap, favoriteIds] = await Promise.all([
+    tagsForRecipes(db, ids),
+    favoriteRecipeIds(db, userId, ids),
+  ]);
+  return rows.map((row) => ({
+    ...row,
+    tags: tagsMap.get(row.id) ?? [],
+    isFavorite: favoriteIds.has(row.id),
+  }));
+}
+
+/**
+ * Persönlichen Favoriten setzen (idempotent). Liefert den neuen Zustand,
+ * null wenn das Rezept nicht existiert/darf (404).
+ */
+export async function setRecipeFavorite(
+  userId: string,
+  recipeId: string,
+  favorite: boolean,
+): Promise<boolean | null> {
+  const db = getDb();
+  const householdIds = await householdIdsForUser(db, userId);
+  if (householdIds.length === 0) return null;
+
+  const rows = await db
+    .select({ id: recipes.id })
+    .from(recipes)
+    .where(
+      and(eq(recipes.id, recipeId), inArray(recipes.householdId, householdIds)),
+    )
+    .limit(1);
+  if (!rows[0]) return null;
+
+  if (favorite) {
+    await db
+      .insert(recipeFavorites)
+      .values({ userId, recipeId })
+      .onConflictDoNothing();
+  } else {
+    await db
+      .delete(recipeFavorites)
+      .where(
+        and(
+          eq(recipeFavorites.userId, userId),
+          eq(recipeFavorites.recipeId, recipeId),
+        ),
+      );
+  }
+  return favorite;
 }
 
 /** Ein Rezept mit Zutaten und Schritten – oder null (fehlend/verboten). */
@@ -282,12 +451,16 @@ export async function getRecipe(
       .orderBy(recipeSteps.position),
   ]);
 
-  const tagsMap = await tagsForRecipes(db, [recipeId]);
+  const [tagsMap, favoriteIds] = await Promise.all([
+    tagsForRecipes(db, [recipeId]),
+    favoriteRecipeIds(db, userId, [recipeId]),
+  ]);
   return {
     ...recipe,
     ingredientLines: lines,
     steps,
     tags: tagsMap.get(recipeId) ?? [],
+    isFavorite: favoriteIds.has(recipeId),
   };
 }
 

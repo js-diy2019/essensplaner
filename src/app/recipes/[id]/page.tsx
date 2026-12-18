@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AppHeader } from "@/components/app-header";
 import { DeleteRecipeButton } from "@/components/delete-recipe-button";
+import { FavoriteToggle } from "@/components/favorite-toggle";
 import { PortionScaler } from "@/components/portion-scaler";
 import { formatServings } from "@/lib/format";
 import { getSessionUser } from "@/server/auth/session";
@@ -73,7 +74,11 @@ export default async function RecipeDetailPage({
                 </ul>
               ) : null}
             </div>
-            <div className="flex shrink-0 gap-2">
+            <div className="flex shrink-0 items-start gap-2">
+              <FavoriteToggle
+                recipeId={recipe.id}
+                initialIsFavorite={recipe.isFavorite}
+              />
               <Link
                 href={`/recipes/${recipe.id}/edit`}
                 className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"

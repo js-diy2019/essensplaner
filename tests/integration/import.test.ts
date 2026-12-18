@@ -110,7 +110,7 @@ describe("POST /api/recipes/import/preview", () => {
   });
 
   it("liefert eine Vorschau ohne DB-Eintrag", async () => {
-    const before = await listGet();
+    const before = await listGet(new Request("http://test/api/recipes"));
     const beforeBody = (await before.json()) as { recipes: unknown[] };
     expect(beforeBody.recipes).toHaveLength(0);
 
@@ -140,7 +140,7 @@ describe("POST /api/recipes/import/preview", () => {
     ).toBe(true);
 
     // KEIN Datenbankeintrag:
-    const after = await listGet();
+    const after = await listGet(new Request("http://test/api/recipes"));
     const afterBody = (await after.json()) as { recipes: unknown[] };
     expect(afterBody.recipes).toHaveLength(0);
   });
@@ -153,7 +153,7 @@ describe("POST /api/recipes/import/preview", () => {
     expect((await response.json()).error.code).toBe("URL_NOT_ALLOWED");
     expect(fetchMock.fn).not.toHaveBeenCalled();
 
-    const check = await listGet();
+    const check = await listGet(new Request("http://test/api/recipes"));
     expect(((await check.json()) as { recipes: unknown[] }).recipes).toHaveLength(0);
   });
 
@@ -185,7 +185,7 @@ describe("POST /api/recipes/import/preview", () => {
     expect(response.status).toBe(504);
     expect((await response.json()).error.code).toBe("FETCH_TIMEOUT");
 
-    const check = await listGet();
+    const check = await listGet(new Request("http://test/api/recipes"));
     expect(((await check.json()) as { recipes: unknown[] }).recipes).toHaveLength(0);
   });
 
@@ -197,7 +197,7 @@ describe("POST /api/recipes/import/preview", () => {
     expect(response.status).toBe(422);
     expect((await response.json()).error.code).toBe("NO_RECIPE_FOUND");
 
-    const check = await listGet();
+    const check = await listGet(new Request("http://test/api/recipes"));
     expect(((await check.json()) as { recipes: unknown[] }).recipes).toHaveLength(0);
   });
 

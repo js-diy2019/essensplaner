@@ -5,14 +5,25 @@ import { recipeInputSchema } from "@/lib/validation/recipe";
 import { getSessionUser } from "@/server/auth/session";
 import { createRecipe, listRecipes } from "@/server/recipes/service";
 
-/** GET /api/recipes – Rezepte des eigenen Haushalts (sortiert nach Änderung). */
-export async function GET() {
+/**
+ * GET /api/recipes – Rezepte des eigenen Haushalts (sortiert nach Änderung).
+ * Optionale Filter (M3, UND-verknüpft, leer = ignoriert):
+ *   ?q=…      Suche über Titel, Beschreibung, Zutatennamen
+ *   ?tag=…    exakt nach normalisiertem Tag
+ *   ?favorite=true  nur eigene Favoriten
+ */
+export async function GET(request: Request) {
   const user = await getSessionUser();
   if (!user) {
     return apiError(401, "UNAUTHENTICATED", "Anmeldung erforderlich.");
   }
 
-  const items = await listRecipes(user.id);
+  const url = new URL(request.url);
+  const items = await listRecipes(user.id, {
+    q: url.searchParams.get("q") ?? undefined,
+    tag: url.searchParams.get("tag") ?? undefined,
+    favoriteOnly: url.searchParams.get("favorite") === "true",
+  });
   return apiJson({ recipes: items });
 }
 

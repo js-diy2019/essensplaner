@@ -127,7 +127,7 @@ describe("Rezept-API", () => {
     await createRecipeAs(userB, { ...sampleRecipe, title: "B1" });
 
     sessionState.user = userA;
-    const response = await listGet();
+    const response = await listGet(jsonRequest("GET", null));
     const body = await response.json();
     const titles = body.recipes.map((r: { title: string }) => r.title);
     expect(titles).toHaveLength(2);
@@ -223,7 +223,7 @@ describe("Rezept-API", () => {
 
   it("lehnt anonymen Zugriff mit 401 ab", async () => {
     sessionState.user = null;
-    expect((await listGet()).status).toBe(401);
+    expect((await listGet(jsonRequest("GET", null))).status).toBe(401);
     expect(
       (
         await listPost(jsonRequest("POST", sampleRecipe))
