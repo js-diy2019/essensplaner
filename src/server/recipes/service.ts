@@ -55,7 +55,7 @@ export type RecipeDetails = RecipeListItem & {
 };
 
 /** Alle Haushalts-IDs, denen der Benutzer angehört. */
-async function householdIdsForUser(db: Database, userId: string) {
+export async function householdIdsForUser(db: Database, userId: string) {
   const rows = await db
     .select({ householdId: householdMembers.householdId })
     .from(householdMembers)
