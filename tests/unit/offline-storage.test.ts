@@ -103,6 +103,8 @@ describe("Offline-Speicherstrategie (M5 AP2)", () => {
       serverTimestamp: null,
       pending: true,
       state: "pending",
+      attempts: 0,
+      nextAttemptAt: null,
       error: null,
     });
 
@@ -159,6 +161,8 @@ describe("Kontowechsel und Logout (M5 AP2)", () => {
       serverTimestamp: null,
       pending: true,
       state: "pending",
+      attempts: 0,
+      nextAttemptAt: null,
       error: null,
     });
 
@@ -187,6 +191,8 @@ describe("Sync-Restaufräumung (M5 AP2/AP3)", () => {
         serverTimestamp: null,
         pending: false, // bereits verarbeitet
         state: "pending",
+        attempts: 0,
+        nextAttemptAt: null,
         error: null,
       },
       {
@@ -200,6 +206,8 @@ describe("Sync-Restaufräumung (M5 AP2/AP3)", () => {
         serverTimestamp: null,
         pending: true, // offen → bleibt
         state: "pending",
+        attempts: 0,
+        nextAttemptAt: null,
         error: null,
       },
     ]);
@@ -228,6 +236,8 @@ describe("Sync-Restaufräumung (M5 AP2/AP3)", () => {
       serverTimestamp: null,
       pending: index < 190, // die ersten190 bleiben offen
       state: "pending" as const,
+      attempts: 0,
+      nextAttemptAt: null,
       error: null,
     }));
     await offlineDb.changes.bulkAdd(entries);

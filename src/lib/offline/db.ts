@@ -83,6 +83,10 @@ export type PendingChange = {
   pending: boolean;
   /** Letzter Sync-Versuch: "pending" | "failed" (mit Backoff-Neustart). */
   state: "pending" | "failed";
+  /** Anzahl bisheriger Sendversuche (Backoff-Basis). */
+  attempts: number;
+  /** Epoch-ms des nächsten erlaubten Versuchs (Backoff). */
+  nextAttemptAt: number | null;
   error: string | null;
 };
 
