@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { households } from "./households";
 import { users } from "./users";
+import type { ShoppingItemSource } from "@/lib/shopping/generate";
 
 /**
  * M4 AP1: Persistente Einkaufslisten (Snapshot des Wochenplans).
@@ -25,22 +26,11 @@ import { users } from "./users";
  * - Manuelle Einträge (`kind = manual`) bleiben beim Neuberechnen erhalten.
  */
 
-/** Herkunft eines generierten Eintrags (Snapshot, keine Live-Abhängigkeit). */
-export type ShoppingItemSource = {
-  recipeId: string;
-  recipeTitle: string;
-  /** Originaltext der Zutatenzeile zum Generierungszeitpunkt. */
-  ingredientRawText: string | null;
-  /** Skalierte Einzelmenge als Decimal-String (ungekürzt, vor Rundung). */
-  scaledQuantity: string | null;
-  /** Zutatenname und Zubereitung zum Generierungszeitpunkt. */
-  ingredientName: string;
-  preparation: string | null;
-  /** Verknüpfter Wochenplaneintrag, soweit vorhanden. */
-  planEntryId: string | null;
-  planDate: string | null;
-};
-
+/**
+ * Herkunft generierter Einträge (Snapshot, keine Live-Abhängigkeit):
+ * einzigartig definiert im reinen Fachmodul `lib/shopping/generate` –
+ * die DB speichert ein Array davon (JSONB, ohne FK auf Rezepte).
+ */
 export const shoppingLists = pgTable(
   "shopping_lists",
   {
@@ -97,7 +87,7 @@ export const shoppingListItems = pgTable(
     checked: boolean("checked").notNull().default(false),
     checkedAt: timestamp("checked_at", { withTimezone: true }),
     /** Snapshot-Herkunft generierter Einträge (null bei manuellen). */
-    source: jsonb("source").$type<ShoppingItemSource | null>(),
+    source: jsonb("source").$type<ShoppingItemSource[] | null>(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
