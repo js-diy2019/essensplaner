@@ -119,6 +119,32 @@ UI bietet „Vorhandenes Rezept öffnen“, „Trotzdem als Kopie speichern“ (
 Flag `allowDuplicateSource: true` gilt nur für diese Anfrage) und
 „Abbrechen“. Rezepte ohne Quell-URL sind nie betroffen.
 
+## Wochenplan & Einkaufsliste (M4)
+
+- **`/meal-plan`** – Wochenraster (Montag bis Sonntag, „heute“ browser-
+  lokal) zum Planen von Rezepten pro Tag und Zeitfenster (Frühstück,
+  Mittagessen, Abendessen, Übriges) mit Portionen pro Eintrag; die
+  Option „Reste – nicht erneut einkaufen“ markiert Einträge, die keine
+  Einkaufsbedarfe erzeugen (`includeInShopping`).
+- **`/shopping-lists`** – Einkaufsliste aus einem Zeitraum (höchstens
+  62 Tage) erzeugen: strukturierte Zutaten werden exakt über Decimal
+  skaliert, mit demselben Aggregationsschlüssel über Einträge hinweg
+  summiert und in zwölf feste Supermarkt-Kategorien geordnet
+  (`src/lib/shopping/categories.ts`, Fallback „Sonstiges“);
+  unstrukturierte Zutaten bleiben unangetastet. Dazu: abhaken (mit
+  Zeitstempel), Kategorie korrigieren, manuelle Posten hinzufügen,
+  „Neu berechnen“ (erst nach Bestätigung: generierte Posten und Häkchen
+  werden ersetzt, manuelle Posten bleiben) und die Herkunft pro Posten.
+- **Snapshots bleiben stabil** – Rezept- oder Planänderungen wirken nicht
+  auf bereits erzeugte Listen, erst „Neu berechnen“ berechnet neu.
+- **Share & Textexport** – Share-Link öffnet
+  `/shopping-lists/shared/<token>` als öffentliche Nur-Leseansicht ohne
+  Session (Token umschaltbar, Deaktivierung löscht den Zugang); dazu
+  Textexport der Liste (Kopieren oder `.txt`-Download).
+- **API** – `/api/meal-plan`, `/api/meal-plan-entries[/{id}]`,
+  `/api/shopping-lists[/{id}]` mit `regenerate`, `items[/{id}]` und
+  `share` sowie öffentlich `/api/shared/shopping-lists/{token}`.
+
 ## Tests
 
 ```bash
@@ -227,7 +253,9 @@ Details: [`docs/IMPORT.md`](docs/IMPORT.md).
   keine Login-/Captcha-/Paywall-Umgehung, keine Bildübernahme.
 - Keine automatische Zutatenanalyse über das Strukturieren hinaus;
   Portions-Skalierung nur als gespeicherte Standardportionen.
-- Kein Wochenplan, keine Einkaufsliste, keine Tags/Favoriten/Suche.
+- Wochenplan und Einkaufsliste planen nur die laufende Auswahl – es
+  gibt keine automatische Wiederholungsplanung und keine Kalender-
+  synchronisation.
 - Haushalt existiert datenseitig (owner/member), aber ohne Einladungs- oder
   Team-Oberfläche; jeder Nutzer besitzt initial genau einen eigenen Haushalt.
 - Rate-Limiting ist prozesslokal (eine App-Instanz).

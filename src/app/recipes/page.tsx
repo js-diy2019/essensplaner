@@ -45,6 +45,12 @@ export default async function RecipesPage({ searchParams }: Props) {
           </h1>
           <div className="flex flex-wrap gap-3">
             <Link
+              href="/meal-plan"
+              className="rounded-md border border-slate-300 bg-white px-4 py-2 text-center text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+            >
+              Wochenplan
+            </Link>
+            <Link
               href="/recipes/import"
               className="rounded-md border border-slate-300 bg-white px-4 py-2 text-center text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
             >

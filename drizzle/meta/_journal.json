@@ -15,6 +15,20 @@
       "when": 1797632195076,
       "tag": "0001_young_franklin_storm",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797681712384,
+      "tag": "0002_nice_madame_hydra",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797716111425,
+      "tag": "0003_wealthy_blade",
+      "breakpoints": true
     }
   ]
 }
