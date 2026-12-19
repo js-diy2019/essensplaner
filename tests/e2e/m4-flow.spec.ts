@@ -64,8 +64,10 @@ test("Wochenplan → Einkaufsliste erzeugen, abhaken, teilen (Nur-Lese)", async 
   // Formular ist offen (Überschrift), dann Rezept per LABEL wählen –
   // der option-Wert ist die Rezept-ID, nicht der Titel:
   await expect(page.getByText("Essen einplanen", { exact: true })).toBeVisible();
+  // Das Label umschließt das select (enthält auch die Option-Texte) –
+  // deshalb per Regex am Anfang statt exact:
   await page
-    .getByLabel("Rezept", { exact: true })
+    .getByLabel(/^Rezept/)
     .selectOption({ label: "Kuchenteig" });
   await page.getByLabel("Menge (Portionen)").fill("4");
   await page.getByRole("button", { name: "Speichern" }).click();
