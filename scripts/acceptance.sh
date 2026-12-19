@@ -224,6 +224,111 @@ if [ -n "$SMOKE_IMPORT_URL" ]; then
   check "Vorschau ohne DB-Eintrag" "$count_before" "$count_after"
 fi
 
+# --- 8b. M4: Wochenplan und Einkaufsliste ---
+# Anonyme Weiterleitung der Nutzerseiten:
+code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL/meal-plan" || echo 000)
+check "anonym /meal-plan → Weiterleitung" 307 "$code"
+code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL/shopping-lists" || echo 000)
+check "anonym /shopping-lists → Weiterleitung" 307 "$code"
+
+# Mit Session sind beide Seiten erreichbar:
+code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_code}' \
+  "$BASE_URL/meal-plan" || echo 000)
+check "GET /meal-plan (Session) → 200" 200 "$code"
+code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_code}' \
+  "$BASE_URL/shopping-lists" || echo 000)
+check "GET /shopping-lists (Session) → 200" 200 "$code"
+
+# Plan-Eintrag für heute (läuft über die Session des Skripts):
+code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_code}' \
+  -X POST "$BASE_URL/api/meal-plan-entries" -H 'Content-Type: application/json' \
+  -d "{\"recipeId\":\"$RECIPE_ID\",\"date\":\"$(date +%F)\",\"slot\":\"dinner\",\"servings\":\"2\"}" \
+  || echo 000)
+check "POST /api/meal-plan-entries → 201" 201 "$code"
+
+# Einkaufsliste für die laufende Woche erzeugen:
+WEEK_FROM=$(python3 -c "import datetime; t=datetime.date.today(); print(t - datetime.timedelta(days=t.weekday()))")
+WEEK_TO=$(python3 -c "import datetime; t=datetime.date.today(); print(t - datetime.timedelta(days=t.weekday()) + datetime.timedelta(days=6))")
+list_body=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -X POST "$BASE_URL/api/shopping-lists" \
+  -H 'Content-Type: application/json' \
+  -d "{\"from\":\"$WEEK_FROM\",\"to\":\"$WEEK_TO\"}" || echo '{}')
+LIST_ID=$(json_field list.id <<<"$list_body")
+if [ -n "$LIST_ID" ]; then
+  PASS=$((PASS + 1)); printf '  ok    POST /api/shopping-lists → 201 (id=%s)\n' "$LIST_ID"
+else
+  FAIL=$((FAIL + 1)); printf '  FEHLER POST /api/shopping-lists (Antwort: %s)\n' "$list_body"
+fi
+
+# Aggregierter Posten mit Kategorie (Rezeptzutat „1 Ei“):
+items_json=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" "$BASE_URL/api/shopping-lists/$LIST_ID" || echo '{}')
+item_name=$(python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+items = data.get("list", {}).get("items", [])
+print(items[0].get("displayName", "") if items else "")
+' <<<"$items_json")
+check "Einkaufsliste aggregiert die Rezeptzutat" "Ei" "$item_name"
+item_cat=$(python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+items = data.get("list", {}).get("items", [])
+print(items[0].get("category", "") if items else "")
+' <<<"$items_json")
+check "Kategorie fest vergeben (Kühl & Käse)" "Kühl & Käse" "$item_cat"
+
+ITEM_ID=$(python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+items = data.get("list", {}).get("items", [])
+print(items[0].get("id", "") if items else "")
+' <<<"$items_json")
+
+# Abhaken:
+code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_code}' \
+  -X PATCH "$BASE_URL/api/shopping-lists/$LIST_ID/items/$ITEM_ID" \
+  -H 'Content-Type: application/json' -d '{"checked":true}' || echo 000)
+check "PATCH Item (abhaken) → 200" 200 "$code"
+# Detail-Abruf nach dem PATCH (Status im Listen-Array):
+items_json2=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" "$BASE_URL/api/shopping-lists/$LIST_ID" || echo '{}')
+checked=$(python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+items = data.get("list", {}).get("items", [])
+print("true" if items and items[0].get("checked") else "false")
+' <<<"$items_json2")
+check "Item nach PATCH abgehakt" true "$checked"
+
+# Share-Link: aktiv → öffentlich lesbar, deaktiviert → 404:
+share_json=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -X POST \
+  "$BASE_URL/api/shopping-lists/$LIST_ID/share" -H 'Content-Type: application/json' \
+  -d '{"enabled":true}' || echo '{}')
+SHARE_TOKEN=$(json_field shareToken <<<"$share_json")
+if [ -n "$SHARE_TOKEN" ] && [ "$SHARE_TOKEN" != "null" ]; then
+  PASS=$((PASS + 1)); printf '  ok    Share-Token erzeugt (%s Zeichen)\n' "${#SHARE_TOKEN}"
+else
+  FAIL=$((FAIL + 1)); printf '  FEHLER Share-Token fehlt (Antwort: %s)\n' "$share_json"
+fi
+code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL/api/shared/shopping-lists/$SHARE_TOKEN" || echo 000)
+check "geteilte Liste öffentlich lesbar (ohne Session)" 200 "$code"
+code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_code}' \
+  -X POST "$BASE_URL/api/shopping-lists/$LIST_ID/share" -H 'Content-Type: application/json' \
+  -d '{"enabled":false}' || echo 000)
+check "Share deaktivieren → 200" 200 "$code"
+code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL/api/shared/shopping-lists/$SHARE_TOKEN" || echo 000)
+check "deaktivierter Share-Token → 404" 404 "$code"
+
+# Validierung: umgekehrter Zeitraum wird abgelehnt:
+code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_code}' \
+  -X POST "$BASE_URL/api/shopping-lists" -H 'Content-Type: application/json' \
+  -d "{\"from\":\"$WEEK_TO\",\"to\":\"$WEEK_FROM\"}" || echo 000)
+check "Zeitraum von > bis → 422" 422 "$code"
+
+# Session-Regel: ohne Session keine Generierung:
+code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/shopping-lists" \
+  -H 'Content-Type: application/json' \
+  -d "{\"from\":\"$WEEK_FROM\",\"to\":\"$WEEK_TO\"}" || echo 000)
+check "anonyme Generierung → 401" 401 "$code"
+
 # --- 9. Aufräumen: Rezepte löschen (Cascade räumt Tags/Favoriten ab) ---
 code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_code}' -X DELETE \
   "$BASE_URL/api/recipes/$RECIPE_ID" || echo 000)

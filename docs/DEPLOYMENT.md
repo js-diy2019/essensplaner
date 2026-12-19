@@ -149,7 +149,7 @@ Der Backfill verändert ausschließlich `source_url_canonical`; Rezeptmengen,
 Zutaten und Schritte bleiben unangetastet (Test:
 `tests/integration/backfill.test.ts`).
 
-## 8. Akzeptanztest (M1 + M2 + M3)
+## 8. Akzeptanztest (M1 + M2 + M3 + M4)
 
 Automatisierter Kern-Check gegen eine laufende Instanz (kein Browser nötig):
 
@@ -161,9 +161,12 @@ SMOKE_IMPORT_URL=https://…/rezept.html BASE_URL=https://<domain> ./scripts/acc
 
 Das Skript prüft Healthcheck, Anonym-Weiterleitung, Registrierung, Login,
 Rezept-CRUD, M3 (Tags, Suche/Tag-/Favoritenfilter, idempotente
-Favoriten-Routen, Duplikat-`409` mit `allowDuplicateSource`), die
-kontrollierte Ablehnung interner Import-URLs und (optional) eine
-Import-Vorschau ohne DB-Eintrag; Exit-Code 0 = alles grün.
+Favoriten-Routen, Duplikat-`409` mit `allowDuplicateSource`), M4
+(Wochenplan-/Einkaufslisten-Seiten, Plan-Eintrag, Listen-Erzeugung mit
+Kategorisierung, Abhaken, Share-Token öffentlich lesbar bzw. nach
+Deaktivierung `404`, Zeitraum- und Session-Regeln), die kontrollierte
+Ablehnung interner Import-URLs und (optional) eine Import-Vorschau ohne
+DB-Eintrag; Exit-Code 0 = alles grün (40 Checks).
 
 Manuell in einem privaten Browserfenster auf der Produktivdomain prüfen:
 
@@ -196,6 +199,16 @@ speichern → Dialog mit „Vorhandenes Rezept öffnen“/„Trotzdem als Kopie�
 „Abbrechen“, danach Testrezepte über das Skript bzw. die UI löschen
 (Cascade räumt Tags und Favoriten auf).
 
-> **Status M3:** „code complete, Produktionsabnahme offen“ – die Migrations-
-> und Backfill-Schritte in §7 sowie der produktive M3-Smoke-Test wurden
-> ohne VPS-Zugang noch nicht auf einem echten Produktionssystem ausgeführt.
+**M4-Manuellcheck (nach Migration0003):** Unter `/meal-plan` ein Rezept
+in der aktuellen Woche einplanen → über „Einkaufsliste“ die Liste für
+dieselbe Woche erzeugen → Posten erscheinen in Kategorien mit Menge,
+abgehakte Posten zählen im Fortschritt → „Als Text kopieren“ nutzbar →
+„Share-Link aktivieren“ und den Link in einem privaten Fenster ohne
+Session öffnen (Nur-Leseansicht ohne Bearbeitungsaktionen) → nach
+„Share-Link deaktivieren“ liefert der Link404.
+
+> **Status M3/M4:** „code complete, Produktionsabnahme offen“ – die
+> Migrations- und Backfill-Schritte in §7 (inkl. der M4-Migration
+> `0003` für `share_token`, angewendet über `pnpm db:migrate`, ohne
+> Backfill) sowie der produktive Smoke-Test wurden ohne VPS-Zugang noch
+> nicht auf einem echten Produktionssystem ausgeführt.
