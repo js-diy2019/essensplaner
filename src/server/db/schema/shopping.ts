@@ -46,6 +46,11 @@ export const shoppingLists = pgTable(
     createdBy: uuid("created_by")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    /**
+     * Optionaler Nur-Lese-Share-Link: 64 Hex-Zeichen, null = kein Share.
+     * Der Token berechtigt ausschließlich zum Lesen der Liste.
+     */
+    shareToken: varchar("share_token", { length: 64 }).unique(),
     /** Zeitpunkt der letzten Generierung bzw. Neuberechnung. */
     generatedAt: timestamp("generated_at", { withTimezone: true })
       .defaultNow()

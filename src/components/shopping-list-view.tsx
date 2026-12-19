@@ -51,6 +51,7 @@ type ListDetail = {
   startDate: string;
   endDate: string;
   generatedAt: string;
+  shareToken?: string | null;
   items: ListItem[];
 };
 
@@ -99,7 +100,15 @@ async function readError(response: Response): Promise<string> {
 const INPUT_CLASS =
   "w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200";
 
-export default function ShoppingListView(): React.JSX.Element {
+export default function ShoppingListView({
+  sharedToken,
+}: {
+  sharedToken?: string;
+} = {}): React.JSX.Element {
+  const readOnly = Boolean(sharedToken);
+  const sharedUrl = sharedToken
+    ? `/api/shared/shopping-lists/${encodeURIComponent(sharedToken)}`
+    : null;
   const [loading, setLoading] = useState(true);
   const [lists, setLists] = useState<ListSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -110,6 +119,8 @@ export default function ShoppingListView(): React.JSX.Element {
   const [from, setFrom] = useState(week.from);
   const [to, setTo] = useState(week.to);
 
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [manualName, setManualName] = useState("");
   const [manualQuantity, setManualQuantity] = useState("");
   const [manualUnit, setManualUnit] = useState("");
@@ -129,31 +140,59 @@ export default function ShoppingListView(): React.JSX.Element {
     }
   }, []);
 
-  const loadDetail = useCallback(async (id: string) => {
-    try {
-      const response = await fetch(`/api/shopping-lists/${id}`);
-      if (!response.ok) throw new Error(await readError(response));
-      const body = (await response.json()) as { list: ListDetail };
-      setDetail(body.list);
-      setSelectedId(id);
-      setError(null);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Laden fehlgeschlagen.");
-    }
-  }, []);
+  const loadDetail = useCallback(
+    async (id: string) => {
+      try {
+        const url = sharedUrl
+          ? sharedUrl
+          : `/api/shopping-lists/${encodeURIComponent(id)}`;
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(await readError(response));
+        const body = (await response.json()) as { list: ListDetail };
+        setDetail(body.list);
+        setSelectedId(sharedUrl ? null : id);
+        setShareUrl(
+          body.list.shareToken
+            ? `${window.location.origin}/shopping-lists/shared/${body.list.shareToken}`
+            : null,
+        );
+        setError(null);
+      } catch (cause) {
+        setError(
+          cause instanceof Error ? cause.message : "Laden fehlgeschlagen.",
+        );
+      }
+    },
+    [sharedUrl],
+  );
 
   useEffect(() => {
     // Initial laden: async-Pfad mit Abbruch-Guard (kein setState im
-    // synchronen Effekt-Pfad).
+    // synchronen Effekt-Pfad). Geteilte Listen kommen über den Token.
     let cancelled = false;
     (async () => {
       try {
-        const response = await fetch("/api/shopping-lists");
-        if (!response.ok) throw new Error(await readError(response));
-        const body = (await response.json()) as { lists: ListSummary[] };
-        if (!cancelled) {
-          setLists(body.lists);
-          setError(null);
+        if (sharedUrl) {
+          const response = await fetch(sharedUrl);
+          if (!response.ok) throw new Error(await readError(response));
+          const body = (await response.json()) as { list: ListDetail };
+          if (!cancelled) {
+            setDetail(body.list);
+            setShareUrl(
+              body.list.shareToken
+                ? `${window.location.origin}/shopping-lists/shared/${body.list.shareToken}`
+                : null,
+            );
+            setError(null);
+          }
+        } else {
+          const response = await fetch("/api/shopping-lists");
+          if (!response.ok) throw new Error(await readError(response));
+          const body = (await response.json()) as { lists: ListSummary[] };
+          if (!cancelled) {
+            setLists(body.lists);
+            setError(null);
+          }
         }
       } catch (cause) {
         if (!cancelled) {
@@ -168,9 +207,10 @@ export default function ShoppingListView(): React.JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [sharedUrl]);
 
   async function handleGenerate(event: React.FormEvent): Promise<void> {
+    if (readOnly) return;
     event.preventDefault();
     setError(null);
     try {
@@ -189,6 +229,7 @@ export default function ShoppingListView(): React.JSX.Element {
   }
 
   async function handleRegenerate(): Promise<void> {
+    if (readOnly) return;
     if (!detail) return;
     const confirmed = window.confirm(
       "Liste neu berechnen? Generierte Posten und Häkchen werden ersetzt, manuelle Posten bleiben erhalten.",
@@ -212,6 +253,7 @@ export default function ShoppingListView(): React.JSX.Element {
     itemId: string,
     patch: Record<string, unknown>,
   ): Promise<void> {
+    if (readOnly) return;
     if (!detail) return;
     setError(null);
     try {
@@ -232,6 +274,7 @@ export default function ShoppingListView(): React.JSX.Element {
   }
 
   async function handleAddManual(event: React.FormEvent): Promise<void> {
+    if (readOnly) return;
     event.preventDefault();
     if (!detail || !manualName.trim()) return;
     setError(null);
@@ -259,6 +302,7 @@ export default function ShoppingListView(): React.JSX.Element {
   }
 
   async function handleDelete(itemId: string): Promise<void> {
+    if (readOnly) return;
     if (!detail) return;
     setError(null);
     try {
@@ -272,6 +316,93 @@ export default function ShoppingListView(): React.JSX.Element {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Löschen fehlgeschlagen.");
     }
+  }
+
+  async function handleShareToggle(): Promise<void> {
+    if (!detail || readOnly) return;
+    setError(null);
+    try {
+      const response = await fetch(
+        `/api/shopping-lists/${detail.id}/share`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ enabled: !shareUrl }),
+        },
+      );
+      if (!response.ok) throw new Error(await readError(response));
+      const body = (await response.json()) as { shareToken: string | null };
+      setShareUrl(
+        body.shareToken
+          ? `${window.location.origin}/shopping-lists/shared/${body.shareToken}`
+          : null,
+      );
+      setCopied(false);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Teilen fehlgeschlagen.",
+      );
+    }
+  }
+
+  async function handleCopyShare(): Promise<void> {
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Kopieren nicht möglich – Link markieren und kopieren.");
+    }
+  }
+
+  /** Textexport: flach nach Kategorien, abgehakte Posten gekennzeichnet. */
+  function toTextExport(list: ListDetail): string {
+    const lines: string[] = [
+      list.title,
+      `${formatDate(list.startDate)} – ${formatDate(list.endDate)}`,
+      "",
+    ];
+    for (const category of SHOPPING_CATEGORIES) {
+      const items = list.items.filter((item) => item.category === category);
+      if (items.length === 0) continue;
+      lines.push(category);
+      for (const item of items) {
+        const quantity = formatQuantity(item.quantity);
+        const amount = quantity
+          ? `${quantity}${item.unit ? ` ${item.unit}` : ""} `
+          : "";
+        const mark = item.checked ? "[x]" : "[ ]";
+        const manual = item.kind === "manual" ? " (manuell)" : "";
+        lines.push(`${mark} ${amount}${item.displayName}${manual}`);
+      }
+      lines.push("");
+    }
+    return lines.join("\n");
+  }
+
+  async function handleCopyText(): Promise<void> {
+    if (!detail) return;
+    try {
+      await navigator.clipboard.writeText(toTextExport(detail));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Kopieren nicht möglich.");
+    }
+  }
+
+  function handleDownloadText(): void {
+    if (!detail) return;
+    const blob = new Blob([toTextExport(detail)], {
+      type: "text/plain;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${detail.title.replace(/[^\w\däöüÄÖÜ-]+/g, "_")}.txt`;
+    anchor.click();
+    URL.revokeObjectURL(url);
   }
 
   if (loading) {
@@ -290,6 +421,7 @@ export default function ShoppingListView(): React.JSX.Element {
         </p>
       ) : null}
 
+      {!readOnly ? (
       <section className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
         <h2 className="text-sm font-semibold text-neutral-800">
           Neue Einkaufsliste aus dem Wochenplan
@@ -327,7 +459,9 @@ export default function ShoppingListView(): React.JSX.Element {
           unverändert, bis Sie sie ausdrücklich neu berechnen.
         </p>
       </section>
+      ) : null}
 
+      {!readOnly ? (
       <section className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
         <h2 className="text-sm font-semibold text-neutral-800">
           Vorhandene Listen
@@ -364,6 +498,7 @@ export default function ShoppingListView(): React.JSX.Element {
           </ul>
         )}
       </section>
+      ) : null}
 
       {detail ? (
         <section className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
@@ -377,14 +512,68 @@ export default function ShoppingListView(): React.JSX.Element {
                 {checkedCount} von {detail.items.length} erledigt
               </p>
             </div>
+            {!readOnly ? (
+              <button
+                type="button"
+                onClick={() => void handleRegenerate()}
+                className="rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50"
+              >
+                Neu berechnen
+              </button>
+            ) : null}
+          </div>
+
+          {!readOnly ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleShareToggle()}
+                className="rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50"
+              >
+                {shareUrl ? "Share-Link deaktivieren" : "Share-Link aktivieren"}
+              </button>
+              {shareUrl ? (
+                <>
+                  <input
+                    readOnly
+                    value={shareUrl}
+                    onFocus={(event) => event.target.select()}
+                    className="min-w-56 flex-1 rounded-md border border-neutral-300 bg-neutral-50 px-2 py-1.5 text-xs text-neutral-600"
+                    aria-label="Share-Link"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyShare()}
+                    className="rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50"
+                  >
+                    {copied ? "Kopiert!" : "Link kopieren"}
+                  </button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => void handleRegenerate()}
+              onClick={() => void handleCopyText()}
               className="rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50"
             >
-              Neu berechnen
+              Als Text kopieren
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadText}
+              className="rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50"
+            >
+              Herunterladen (.txt)
             </button>
           </div>
+          {!readOnly ? (
+            <p className="mt-1 text-xs text-neutral-500">
+              Wer den Share-Link hat, sieht die Liste nur lesen – Bearbeiten
+              bleibt privat.
+            </p>
+          ) : null}
 
           <div className="mt-3 h-2 overflow-hidden rounded-full bg-neutral-100">
             <div
@@ -430,8 +619,9 @@ export default function ShoppingListView(): React.JSX.Element {
                                 checked: event.target.checked,
                               })
                             }
-                            className="h-4 w-4 rounded border-neutral-300 text-amber-600 focus:ring-amber-500"
+                            className="h-4 w-4 rounded border-neutral-300 text-amber-600 focus:ring-amber-500 disabled:opacity-50"
                             aria-label={`${item.displayName} abhaken`}
+                            disabled={readOnly}
                           />
                           <span
                             className={`min-w-0 flex-1 text-sm ${
@@ -471,6 +661,7 @@ export default function ShoppingListView(): React.JSX.Element {
                             }
                             className="rounded border-neutral-200 text-xs text-neutral-600 focus:border-amber-500 focus:ring-amber-500"
                             aria-label={`Kategorie für ${item.displayName}`}
+                            disabled={readOnly}
                           >
                             {SHOPPING_CATEGORIES.map((option) => (
                               <option key={option} value={option}>
@@ -481,8 +672,9 @@ export default function ShoppingListView(): React.JSX.Element {
                           <button
                             type="button"
                             onClick={() => void handleDelete(item.id)}
-                            className="text-xs text-neutral-400 hover:text-red-600"
+                            className="text-xs text-neutral-400 hover:text-red-600 disabled:opacity-40"
                             aria-label={`${item.displayName} entfernen`}
+                            disabled={readOnly}
                           >
                             Entfernen
                           </button>
@@ -497,6 +689,7 @@ export default function ShoppingListView(): React.JSX.Element {
 
           <form
             onSubmit={handleAddManual}
+            hidden={readOnly}
             className="mt-6 rounded-md border border-dashed border-neutral-300 p-3"
           >
             <h3 className="text-sm font-semibold text-neutral-800">

@@ -60,6 +60,8 @@ export type ShoppingListView = {
   startDate: string;
   endDate: string;
   generatedAt: Date;
+  /** Nur-Lese-Share-Token (null = kein Share aktiv). */
+  shareToken: string | null;
   items: ShoppingListItemView[];
 };
 
@@ -318,6 +320,7 @@ export async function getShoppingList(
     startDate: list.startDate,
     endDate: list.endDate,
     generatedAt: list.generatedAt,
+    shareToken: list.shareToken,
     items: itemRows.map(toItemView),
   };
 }
@@ -465,4 +468,61 @@ export async function deleteItem(
     )
     .returning({ id: shoppingListItems.id });
   return rows.length > 0;
+}
+
+/**
+ * Share-Link aktivieren/deaktivieren (Nur-Lese-Zugang, AP9).
+ * Der Token ist ein64-Zeichen-hex-String; null deaktiviert den Share.
+ */
+export async function setShareEnabled(
+  userId: string,
+  listId: string,
+  enabled: boolean,
+): Promise<{ shareToken: string | null } | null> {
+  const db = getDb();
+  const list = await getListRow(db, userId, listId);
+  if (!list) return null;
+
+  const shareToken = enabled
+    ? randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "")
+    : null;
+
+  await db
+    .update(shoppingLists)
+    .set({ shareToken })
+    .where(eq(shoppingLists.id, listId));
+
+  return { shareToken };
+}
+
+/** Öffentliche Nur-Lese-Ansicht über den Share-Token (keine Session). */
+export async function getSharedShoppingList(
+  token: string,
+): Promise<ShoppingListView | null> {
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
+
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(shoppingLists)
+    .where(eq(shoppingLists.shareToken, token))
+    .limit(1);
+  const list = rows[0];
+  if (!list) return null;
+
+  const itemRows = await db
+    .select()
+    .from(shoppingListItems)
+    .where(eq(shoppingListItems.shoppingListId, list.id))
+    .orderBy(asc(shoppingListItems.position));
+
+  return {
+    id: list.id,
+    title: list.title,
+    startDate: list.startDate,
+    endDate: list.endDate,
+    generatedAt: list.generatedAt,
+    shareToken: list.shareToken,
+    items: itemRows.map(toItemView),
+  };
 }

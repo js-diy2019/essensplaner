@@ -21,7 +21,7 @@ export const LazyWeekPlan = dynamic(
   },
 );
 
-export const LazyShoppingListView = dynamic(
+export const LazyShoppingListView = dynamic<{ sharedToken?: string }>(
   () => import("./shopping-list-view"),
   { ssr: false },
 );

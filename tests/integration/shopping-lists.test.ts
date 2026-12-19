@@ -12,6 +12,8 @@ import {
   DELETE as itemDelete,
   PATCH as itemPatch,
 } from "@/app/api/shopping-lists/[id]/items/[itemId]/route";
+import { POST as sharePost } from "@/app/api/shopping-lists/[id]/share/route";
+import { GET as sharedGet } from "@/app/api/shared/shopping-lists/[token]/route";
 
 /**
  * M4 AP7: Shopping-API – Generierung, Snapshot-Verhalten, Neu berechnen,
@@ -398,5 +400,82 @@ describe("Shopping-API (M4 AP7)", () => {
       { params: Promise.resolve({ id: listId }) },
     );
     expect(badQuantity.status).toBe(422);
+  });
+
+  it("teilt Listen nur lesend über den Share-Token (M4 AP9)", async () => {
+    await postEntry({
+      recipeId,
+      date: "2026-12-21",
+      slot: "dinner",
+      servings: "4",
+    });
+    const created = (await (
+      await generate("2026-12-21", "2026-12-27")
+    ).json()) as ListBody;
+    const listId = created.list.id;
+
+    // Share aktivieren:
+    const shareResponse = await sharePost(
+      jsonRequest(
+        "POST",
+        { enabled: true },
+        `http://test/api/shopping-lists/${listId}/share`,
+      ),
+      { params: Promise.resolve({ id: listId }) },
+    );
+    expect(shareResponse.status).toBe(200);
+    const share = (await shareResponse.json()) as { shareToken: string };
+    expect(share.shareToken).toMatch(/^[a-f0-9]{64}$/);
+
+    // Öffentlich lesbar – OHNE Session:
+    sessionState.user = null;
+    const sharedResponse = await sharedGet(
+      new Request(`http://test/api/shared/shopping-lists/${share.shareToken}`),
+      { params: Promise.resolve({ token: share.shareToken }) },
+    );
+    expect(sharedResponse.status).toBe(200);
+    const shared = (await sharedResponse.json()) as ListBody;
+    expect(shared.list.items).toHaveLength(1);
+    expect(shared.list.items[0].displayName).toBe("Mehl");
+
+    // Ungültiger Token ist einheitlich „nicht gefunden“:
+    const invalid = await sharedGet(
+      new Request("http://test/api/shared/shopping-lists/abc"),
+      { params: Promise.resolve({ token: "abc" }) },
+    );
+    expect(invalid.status).toBe(404);
+
+    // Nur der eigene Haushalt darf den Share umschalten:
+    const other = await registerTestUser(`share-${Date.now()}@example.de`);
+    sessionState.user = { id: other.id, email: "share@example.de" };
+    const foreignToggle = await sharePost(
+      jsonRequest(
+        "POST",
+        { enabled: false },
+        `http://test/api/shopping-lists/${listId}/share`,
+      ),
+      { params: Promise.resolve({ id: listId }) },
+    );
+    expect(foreignToggle.status).toBe(404);
+
+    // Eigener User deaktiviert den Share → öffentliche Ansicht weg:
+    sessionState.user = { id: userId, email: "shop@example.de" };
+    const off = await sharePost(
+      jsonRequest(
+        "POST",
+        { enabled: false },
+        `http://test/api/shopping-lists/${listId}/share`,
+      ),
+      { params: Promise.resolve({ id: listId }) },
+    );
+    expect(off.status).toBe(200);
+    expect(((await off.json()) as { shareToken: string | null }).shareToken).toBeNull();
+
+    sessionState.user = null;
+    const gone = await sharedGet(
+      new Request(`http://test/api/shared/shopping-lists/${share.shareToken}`),
+      { params: Promise.resolve({ token: share.shareToken }) },
+    );
+    expect(gone.status).toBe(404);
   });
 });
