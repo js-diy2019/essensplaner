@@ -61,7 +61,12 @@ test("Wochenplan → Einkaufsliste erzeugen, abhaken, teilen (Nur-Lese)", async 
 
   // ---- Rezept in den Wochenplan einplanen ----
   await page.getByRole("button", { name: "+ Essen einplanen" }).first().click();
-  await page.getByLabel("Rezept", { exact: true }).selectOption("Kuchenteig");
+  // Formular ist offen (Überschrift), dann Rezept per LABEL wählen –
+  // der option-Wert ist die Rezept-ID, nicht der Titel:
+  await expect(page.getByText("Essen einplanen", { exact: true })).toBeVisible();
+  await page
+    .getByLabel("Rezept", { exact: true })
+    .selectOption({ label: "Kuchenteig" });
   await page.getByLabel("Menge (Portionen)").fill("4");
   await page.getByRole("button", { name: "Speichern" }).click();
   await expect(page.getByText("Kuchenteig").first()).toBeVisible();
