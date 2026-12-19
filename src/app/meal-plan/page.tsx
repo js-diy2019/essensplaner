@@ -1,21 +1,15 @@
 import type { Metadata } from "next";
-import dynamic from "next/dynamic";
+import { LazyWeekPlan } from "@/components/lazy-views";
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { getSessionUser } from "@/server/auth/session";
 
 // Die Wochenplan-Ansicht bestimmt „heute" und die laufende Woche lokal im
 // Browser (Date-only, browser-lokal) – deshalb ohne SSR:
-const WeekPlan = dynamic(
-  () =>
-    import("@/components/week-plan").then((module) => ({
-      default: module.WeekPlan,
-    })),
-  {
-    ssr: false,
-    loading: () => (
-      <p className="mt-6 text-sm text-muted-foreground">Lade Wochenplan …</p>
-    ),
-  },
-);
+// PROBE: direkter Import
+
+// Nutzerspezifisch (Session) – nie statisch rendern:
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Wochenplan – Essensplaner",
@@ -27,7 +21,10 @@ export const metadata: Metadata = {
  * tagesweise ohne horizontales Scrollen). Daten kommen über die
  * Meal-Plan-API; die Anzeige arbeitet ausschließlich mit Date-only.
  */
-export default function MealPlanPage() {
+export default async function MealPlanPage() {
+  const user = await getSessionUser();
+  if (!user) redirect("/login");
+
   return (
     <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
       <Link
@@ -41,7 +38,7 @@ export default function MealPlanPage() {
         Rezepte pro Tag planen – Reste bleiben im Plan, erzeugen aber keine
         Einkaufsbedarfe.
       </p>
-      <WeekPlan />
+      <LazyWeekPlan />
     </main>
   );
 }

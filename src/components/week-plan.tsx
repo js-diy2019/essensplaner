@@ -281,6 +281,12 @@ export function WeekPlan() {
         <p className="text-sm font-semibold">
           {weekStart && weekEnd ? weekLabel(weekStart, weekEnd) : "…"}
         </p>
+        <a
+          href="/shopping-lists"
+          className="ml-auto rounded-md border border-input px-3 py-1.5 text-sm font-medium hover:bg-muted"
+        >
+          Einkaufsliste
+        </a>
       </div>
 
       {error && (
