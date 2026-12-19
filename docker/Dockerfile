@@ -21,6 +21,12 @@ COPY . .
 # Build-time env vars are inlined by Next; secrets must NOT be passed here.
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NEXT_OUTPUT=standalone
+# Der Build läuft mit NODE_ENV=production und die Env-Prüfung in
+# src/server/env.ts verlangt deshalb einen AUTH_SECRET-Wert. Ein
+# unschädlicher Platzhalter (server-only, wird nicht in den Client-Bundle
+# inline gebacken); das echte Laufzeit-Secret setzt docker-compose aus
+# seiner .env und überschreibt diesen Wert beim Start des Containers.
+ENV AUTH_SECRET="build-placeholder-not-a-real-secret"
 RUN pnpm build
 
 # ---- Stage 3: runtime (non-root) --------------------------------------------
