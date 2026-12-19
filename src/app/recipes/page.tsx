@@ -2,19 +2,38 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppHeader } from "@/components/app-header";
+import { FavoriteToggle } from "@/components/favorite-toggle";
+import { RecipeFilterBar } from "@/components/recipe-filter-bar";
 import { formatServings } from "@/lib/format";
 import { getSessionUser } from "@/server/auth/session";
-import { listRecipes } from "@/server/recipes/service";
+import { listRecipes, listTagsForUser } from "@/server/recipes/service";
 
 export const metadata: Metadata = {
   title: "Meine Rezepte · Essensplaner",
 };
 
-export default async function RecipesPage() {
+type Props = {
+  searchParams: Promise<{ q?: string; tag?: string; favorite?: string }>;
+};
+
+export default async function RecipesPage({ searchParams }: Props) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
-  const items = await listRecipes(user.id);
+  const sp = await searchParams;
+  const filters = {
+    q: sp.q,
+    tag: sp.tag,
+    favoriteOnly: sp.favorite === "true",
+  };
+  const hasFilters = Boolean(
+    (sp.q ?? "").trim() || (sp.tag ?? "").trim() || sp.favorite === "true",
+  );
+
+  const [items, tags] = await Promise.all([
+    listRecipes(user.id, filters),
+    listTagsForUser(user.id),
+  ]);
 
   return (
     <div className="min-h-screen">
@@ -40,7 +59,24 @@ export default async function RecipesPage() {
           </div>
         </div>
 
-        {items.length === 0 ? (
+        <RecipeFilterBar tags={tags} />
+
+        {items.length === 0 && hasFilters ? (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
+            <p className="text-lg font-medium text-slate-900">
+              Keine Treffer
+            </p>
+            <p className="mt-2 text-sm text-slate-600">
+              Keine Rezepte entsprechen deinen Filtern.
+            </p>
+            <Link
+              href="/recipes"
+              className="mt-4 inline-block rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+            >
+              Filter zurücksetzen
+            </Link>
+          </div>
+        ) : items.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
             <p className="text-lg font-medium text-slate-900">
               Erstes Rezept anlegen
@@ -59,7 +95,7 @@ export default async function RecipesPage() {
         ) : (
           <ul className="space-y-3">
             {items.map((recipe) => (
-              <li key={recipe.id}>
+              <li key={recipe.id} className="relative">
                 <Link
                   href={`/recipes/${recipe.id}`}
                   className="block rounded-xl border border-slate-200 bg-white p-4 shadow-sm hover:border-indigo-300 hover:shadow focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
@@ -72,6 +108,18 @@ export default async function RecipesPage() {
                       {recipe.description}
                     </p>
                   ) : null}
+                  {recipe.tags.length > 0 ? (
+                    <ul className="mt-2 flex flex-wrap gap-1.5">
+                      {recipe.tags.map((tag) => (
+                        <li
+                          key={tag}
+                          className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700"
+                        >
+                          {tag}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                   <p className="mt-2 text-xs text-slate-500">
                     {formatServings(recipe.defaultServings)}{" "}
                     {recipe.servingsLabel} · geändert am{" "}
@@ -82,6 +130,12 @@ export default async function RecipesPage() {
                     })}
                   </p>
                 </Link>
+                <div className="absolute right-3 top-3">
+                  <FavoriteToggle
+                    recipeId={recipe.id}
+                    initialIsFavorite={recipe.isFavorite}
+                  />
+                </div>
               </li>
             ))}
           </ul>

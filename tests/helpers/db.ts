@@ -4,7 +4,7 @@ import { getPool } from "@/server/db";
 export async function truncateAll(): Promise<void> {
   const pool = getPool();
   await pool.query(
-    "TRUNCATE TABLE recipe_ingredient_lines, recipe_steps, recipes, household_members, households, users RESTART IDENTITY CASCADE",
+    "TRUNCATE TABLE recipe_ingredient_lines, recipe_steps, recipe_tags, recipe_favorites, recipes, tags, household_members, households, users RESTART IDENTITY CASCADE",
   );
 }
 

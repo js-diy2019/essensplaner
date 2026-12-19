@@ -37,6 +37,12 @@ export const recipes = pgTable(
       .default("Portionen"),
     sourceUrl: varchar("source_url", { length: 2048 }),
     sourceName: varchar("source_name", { length: 200 }),
+    /**
+     * Normalized comparison form of `source_url` (M3, duplicate detection).
+     * Never unique – deliberate copies stay allowed; `source_url` itself
+     * keeps the original user/import URL untouched.
+     */
+    sourceUrlCanonical: text("source_url_canonical"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -48,6 +54,10 @@ export const recipes = pgTable(
     index("recipes_household_idx").on(t.householdId),
     index("recipes_household_updated_idx").on(t.householdId, t.updatedAt),
     index("recipes_created_by_idx").on(t.createdBy),
+    index("recipes_household_source_canonical_idx").on(
+      t.householdId,
+      t.sourceUrlCanonical,
+    ),
   ],
 );
 

@@ -117,7 +117,39 @@ die Migrationsnummer nicht über dem alten Stand liegt – im Zweifel
   `docker compose … up -d --force-recreate web`.
 - **Backups:** täglicher Timer, siehe `docs/BACKUP-RESTORE.md`.
 
-## 7. Akzeptanztest (M1 + M2)
+## 7. Migration & Backfill (M3)
+
+Das Datenmodul von M3 (Tags, Favoriten, `source_url_canonical`) wird wie
+folgt eingespielt – **immer erst nach einem Backup**:
+
+```bash
+# 0. Backup (siehe BACKUP-RESTORE.md)
+./scripts/backup.sh
+
+# 1. Migration gegen eine LEERE Testdatenbank prüfen:
+TEST_DATABASE_URL=postgresql://…/essensplaner_empty pnpm db:migrate
+
+# 2. … und gegen eine Testdatenbank MIT Bestandsdaten prüfen:
+TEST_DATABASE_URL=postgresql://…/essensplaner_test pnpm db:migrate
+
+# 3. Migration auf der Produktionsdatenbank:
+pnpm db:migrate
+
+# 4. Backfill der kanonischen Quell-URL (idempotent, dry-run zuerst):
+pnpm db:backfill --dry-run  # nur zählen, nichts schreiben
+pnpm db:backfill            # Real-Lauf
+
+# 5. App-Update + Healthcheck (deploy.sh), danach produktiver Smoke:
+#    Rezept anlegen, Portionen skalieren, Tag vergeben, Favorit setzen,
+#    Suche/Filter prüfen, Duplikatfall (gleiche Quelle erneut importieren
+#    →409 mit Kandidaten) und Aufräumen (Testrezepte löschen).
+```
+
+Der Backfill verändert ausschließlich `source_url_canonical`; Rezeptmengen,
+Zutaten und Schritte bleiben unangetastet (Test:
+`tests/integration/backfill.test.ts`).
+
+## 8. Akzeptanztest (M1 + M2 + M3)
 
 Automatisierter Kern-Check gegen eine laufende Instanz (kein Browser nötig):
 
@@ -128,8 +160,10 @@ SMOKE_IMPORT_URL=https://…/rezept.html BASE_URL=https://<domain> ./scripts/acc
 ```
 
 Das Skript prüft Healthcheck, Anonym-Weiterleitung, Registrierung, Login,
-Rezept-CRUD, die kontrollierte Ablehnung interner Import-URLs und (optional)
-eine Import-Vorschau ohne DB-Eintrag; Exit-Code 0 = alles grün.
+Rezept-CRUD, M3 (Tags, Suche/Tag-/Favoritenfilter, idempotente
+Favoriten-Routen, Duplikat-`409` mit `allowDuplicateSource`), die
+kontrollierte Ablehnung interner Import-URLs und (optional) eine
+Import-Vorschau ohne DB-Eintrag; Exit-Code 0 = alles grün.
 
 Manuell in einem privaten Browserfenster auf der Produktivdomain prüfen:
 
@@ -153,3 +187,15 @@ vor jedem Deploy weiterhin `./scripts/backup.sh` (siehe `docs/BACKUP-RESTORE.md`
 Nach einem M2-Deploy zusätzlich prüfen: Import-API antwortet mit
 `401 UNAUTHENTICATED` ohne Session und liefert mit Session eine Vorschau,
 ohne dass in `recipes` ein Eintrag entsteht (`SELECT count(*) FROM recipes;`).
+
+**M3-Manuellcheck (nach Migration + Backfill):** Portionen in der
+Detailansicht ändern (Mengen ändern sich, nach Reload wieder Standard),
+Tag vergeben und in Übersicht/Detail sehen, Suche/Tag-/Favoritenfilter
+prüfen, Stern-Favorit schalten, dieselbe Import-URL ein zweites Mal
+speichern → Dialog mit „Vorhandenes Rezept öffnen“/„Trotzdem als Kopie“/
+„Abbrechen“, danach Testrezepte über das Skript bzw. die UI löschen
+(Cascade räumt Tags und Favoriten auf).
+
+> **Status M3:** „code complete, Produktionsabnahme offen“ – die Migrations-
+> und Backfill-Schritte in §7 sowie der produktive M3-Smoke-Test wurden
+> ohne VPS-Zugang noch nicht auf einem echten Produktionssystem ausgeführt.

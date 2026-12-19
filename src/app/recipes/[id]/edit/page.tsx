@@ -54,6 +54,7 @@ export default async function EditRecipePage({
               isOptional: line.isOptional,
             })),
             steps: recipe.steps.map((step) => ({ text: step.text })),
+            tags: recipe.tags,
           }}
         />
       </main>

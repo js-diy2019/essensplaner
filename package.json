@@ -16,11 +16,13 @@
     "test:e2e": "playwright test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "db:backfill": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/backfill-source-url.ts",
     "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "cheerio": "^1.2.0",
+    "decimal.js": "^10.6.0",
     "drizzle-orm": "^0.45.4",
     "ipaddr.js": "^2.5.0",
     "next": "16.5.1",
