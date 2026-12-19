@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSessionUser } from "@/server/auth/session";
+import { clientIp, envLimit, rateLimit } from "@/server/auth/rate-limit";
 import { shoppingItemUpdateSchema } from "@/lib/validation/shopping";
 import { deleteItem, updateItem } from "@/server/shopping/service";
 
@@ -21,6 +22,29 @@ export async function PATCH(request: Request, { params }: ItemParams) {
   }
 
   const { id, itemId } = await params;
+
+  const userLimit = rateLimit(`shopping-item:user:${user.id}`, {
+    limit: envLimit("SHOPPING_ITEM_RATE_LIMIT", 60),
+    windowMs: 60_000,
+  });
+  const ipLimit = rateLimit(`shopping-item:ip:${clientIp(request.headers)}`, {
+    limit: envLimit("SHOPPING_ITEM_IP_RATE_LIMIT", 120),
+    windowMs: 60_000,
+  });
+  if (!userLimit.ok || !ipLimit.ok) {
+    return NextResponse.json(
+      { error: "Zu viele Anfragen." },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(
+            Math.max(userLimit.retryAfterSeconds, ipLimit.retryAfterSeconds),
+          ),
+        },
+      },
+    );
+  }
+
   let body: unknown;
   try {
     body = await request.json();
@@ -39,11 +63,23 @@ export async function PATCH(request: Request, { params }: ItemParams) {
   }
 
   try {
-    const item = await updateItem(user.id, id, itemId, parsed.data);
-    if (!item) {
+    const result = await updateItem(user.id, id, itemId, parsed.data, {
+      expectedUpdatedAt: parsed.data.expectedUpdatedAt,
+    });
+    if (result.status === "not-found") {
       return NextResponse.json({ error: "Nicht gefunden." }, { status: 404 });
     }
-    return NextResponse.json({ item });
+    if (result.status === "conflict") {
+      // M5 AP4: Konflikt inkl. Serverzustand (kein stiller Verlust).
+      return NextResponse.json(
+        {
+          error: "Ein anderer Nutzer hat den Posten inzwischen geändert.",
+          serverItem: result.item,
+        },
+        { status: 409 },
+      );
+    }
+    return NextResponse.json({ item: result.item });
   } catch (cause) {
     console.error("update shopping item failed", cause);
     return NextResponse.json(

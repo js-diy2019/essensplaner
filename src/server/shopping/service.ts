@@ -14,6 +14,7 @@ import {
   type PlanLine,
   type ShoppingItemSource,
 } from "@/lib/shopping/generate";
+import { decideChange } from "@/lib/offline/sync";
 import type {
   ManualShoppingItemInput,
   ShoppingItemUpdateInput,
@@ -52,6 +53,8 @@ export type ShoppingListItemView = {
   checked: boolean;
   checkedAt: Date | null;
   source: ShoppingItemSource[] | null;
+  /** M5 AP4: Serverstand der letzten Änderung (Basis der Konfliktprüfung). */
+  updatedAt: Date;
 };
 
 export type ShoppingListView = {
@@ -78,6 +81,7 @@ function toItemView(row: typeof shoppingListItems.$inferSelect): ShoppingListIte
     checked: row.checked,
     checkedAt: row.checkedAt,
     source: row.source,
+    updatedAt: row.updatedAt,
   };
 }
 
@@ -412,15 +416,63 @@ export async function addManualItem(
 }
 
 /** Posten ändern: Abhaken, Kategorie korrigieren, Name/Menge anpassen. */
+export type UpdateItemResult =
+  | { status: "updated"; item: ShoppingListItemView }
+  /** Konflikt: Serverzustand bleibt bestehen (Server gewinnt). */
+  | { status: "conflict"; item: ShoppingListItemView }
+  | { status: "not-found" };
+
+/** Prüft, ob alle Wunschwerte bereits vorliegen (Idempotenz/Merge). */
+function fieldsAlreadyMatch(
+  input: ShoppingItemUpdateInput,
+  row: typeof shoppingListItems.$inferSelect,
+): boolean {
+  if (input.checked !== undefined && input.checked !== row.checked) return false;
+  if (input.category !== undefined && input.category !== row.category)
+    return false;
+  if (input.displayName !== undefined && input.displayName !== row.displayName)
+    return false;
+  if (input.quantity !== undefined && String(input.quantity) !== String(row.quantity))
+    return false;
+  if (input.unit !== undefined && input.unit !== row.unit) return false;
+  return true;
+}
+
 export async function updateItem(
   userId: string,
   listId: string,
   itemId: string,
   input: ShoppingItemUpdateInput,
-): Promise<ShoppingListItemView | null> {
+  options: { expectedUpdatedAt?: string } = {},
+): Promise<UpdateItemResult> {
   const db = getDb();
   const list = await getListRow(db, userId, listId);
-  if (!list) return null;
+  if (!list) return { status: "not-found" };
+
+  const currentRows = await db
+    .select()
+    .from(shoppingListItems)
+    .where(
+      and(
+        eq(shoppingListItems.id, itemId),
+        eq(shoppingListItems.shoppingListId, listId),
+      ),
+    )
+    .limit(1);
+  const current = currentRows[0];
+  if (!current) return { status: "not-found" };
+
+  // M5 AP4: optionale Konfliktprüfung gegen den dokumentierten Serverstand.
+  const expected = options.expectedUpdatedAt ?? null;
+  if (expected !== null && current.updatedAt.toISOString() !== expected) {
+    if (fieldsAlreadyMatch(input, current)) {
+      // Kein Widerspruch: Wunschwerte liegen bereits vor (doppelte
+      // Übermittlung idempotent) – keine Änderung nötig.
+      return { status: "updated", item: toItemView(current) };
+    }
+    // Echter Widerspruch: Server gewinnt, Serverzustand geht zurück.
+    return { status: "conflict", item: toItemView(current) };
+  }
 
   const patch: Partial<typeof shoppingListItems.$inferInsert> = {};
   if (input.checked !== undefined) {
@@ -431,6 +483,7 @@ export async function updateItem(
   if (input.displayName !== undefined) patch.displayName = input.displayName;
   if (input.quantity !== undefined) patch.quantity = input.quantity;
   if (input.unit !== undefined) patch.unit = input.unit;
+  patch.updatedAt = new Date();
 
   const rows = await db
     .update(shoppingListItems)
@@ -444,8 +497,235 @@ export async function updateItem(
     .returning();
 
   const row = rows[0];
-  if (!row) return null;
-  return toItemView(row);
+  if (!row) return { status: "not-found" };
+  return { status: "updated", item: toItemView(row) };
+}
+
+/** M5 AP4: Pro-Eintrag-Ergebnis der Batch-Synchronisation. */
+export type SyncChangeResult = {
+  clientChangeId: string;
+  result: "applied" | "conflict" | "rejected";
+  /** Item nach der Anwendung bzw. der Serverzustand bei Konflikt. */
+  item: ShoppingListItemView | null;
+  reason: string | null;
+};
+
+/**
+ * M5 AP4: Änderungs-Queue in definierter Reihenfolge anwenden.
+ *
+ * Ergebnis-Entscheidung (dokumentiert): TEILRESULTAT pro Eintrag
+ * (applied|conflict|rejected) – keine Ganz-Oder-Nichts-Transaktion,
+ * jeder Eintrag ist für sich konsistent. Konfliktregeln: gemeinsame
+ * reine Funktion `decideChange` aus lib/offline/sync (gleiche Tabelle
+ * wie auf dem Client). Idempotenz: checked/created/deleted vertragen
+ * Doppelübermittlungen (clientChangeId + feste Client-Item-ID).
+ */
+export async function applySyncChanges(
+  userId: string,
+  listId: string,
+  changes: Array<{
+    clientChangeId: string;
+    itemId: string | null;
+    change:
+      | "checked"
+      | "unchecked"
+      | "manual-item-created"
+      | "manual-item-updated"
+      | "manual-item-deleted";
+    payload?: {
+      displayName?: string;
+      quantity?: string | number;
+      unit?: string;
+      category?: string;
+      position?: number;
+    } | null;
+    expectedServerUpdatedAt: string | null;
+    localTimestamp: string;
+  }>,
+): Promise<SyncChangeResult[] | null> {
+  const db = getDb();
+  const list = await getListRow(db, userId, listId);
+  if (!list) return null; // inkl. fremder Haushalt → 404
+
+  const results: SyncChangeResult[] = [];
+
+  for (const change of changes) {
+    try {
+      results.push(await applyOneChange(db, listId, change));
+    } catch (cause) {
+      console.error("sync change failed", { changeId: change.clientChangeId, cause });
+      results.push({
+        clientChangeId: change.clientChangeId,
+        result: "rejected",
+        item: null,
+        reason: "Verarbeitung fehlgeschlagen.",
+      });
+    }
+  }
+  return results;
+}
+
+async function applyOneChange(
+  db: Database,
+  listId: string,
+  change: {
+    clientChangeId: string;
+    itemId: string | null;
+    change:
+      | "checked"
+      | "unchecked"
+      | "manual-item-created"
+      | "manual-item-updated"
+      | "manual-item-deleted";
+    payload?: {
+      displayName?: string;
+      quantity?: string | number;
+      unit?: string;
+      category?: string;
+      position?: number;
+    } | null;
+    expectedServerUpdatedAt: string | null;
+    localTimestamp: string;
+  },
+): Promise<SyncChangeResult> {
+  const base = { clientChangeId: change.clientChangeId, reason: null };
+
+  const loadItem = async () => {
+    if (!change.itemId) return null;
+    const rows = await db
+      .select()
+      .from(shoppingListItems)
+      .where(
+        and(
+          eq(shoppingListItems.id, change.itemId),
+          eq(shoppingListItems.shoppingListId, listId),
+        ),
+      )
+      .limit(1);
+    return rows[0] ?? null;
+  };
+
+  switch (change.change) {
+    case "checked":
+    case "unchecked": {
+      const desired = change.change === "checked";
+      const row = await loadItem();
+      if (!row) {
+        return { ...base, result: "rejected", item: null, reason: "Posten nicht gefunden." };
+      }
+      const decision = decideChange(
+        change.expectedServerUpdatedAt,
+        row.updatedAt.toISOString(),
+        row.checked,
+        desired,
+      );
+      if (decision.outcome === "conflict") {
+        // Server gewinnt bei echtem Widerspruch – kein stiller Verlust.
+        return { ...base, result: "conflict", item: toItemView(row) };
+      }
+      if (row.checked === desired) {
+        // merged: identischer Zustand (doppelte Übermittlung idempotent).
+        return { ...base, result: "applied", item: toItemView(row) };
+      }
+      const updated = await db
+        .update(shoppingListItems)
+        .set({
+          checked: desired,
+          checkedAt: desired ? new Date() : null,
+          updatedAt: new Date(),
+        })
+        .where(eq(shoppingListItems.id, row.id))
+        .returning();
+      return { ...base, result: "applied", item: toItemView(updated[0]) };
+    }
+
+    case "manual-item-created": {
+      if (!change.itemId || !change.payload?.displayName) {
+        return { ...base, result: "rejected", item: null, reason: "Unvollständige Anlage." };
+      }
+      const existing = await loadItem();
+      if (existing) {
+        // Idempotenz: bereits vorhanden (doppelte Übermittlung).
+        return { ...base, result: "applied", item: toItemView(existing) };
+      }
+      const maxRow = await db
+        .select({ max: sql<number>`coalesce(max(${shoppingListItems.position}), -1)` })
+        .from(shoppingListItems)
+        .where(eq(shoppingListItems.shoppingListId, listId));
+      const inserted = await db
+        .insert(shoppingListItems)
+        .values({
+          id: change.itemId, // client-generiert → feste ID sichert Idempotenz
+          shoppingListId: listId,
+          kind: "manual",
+          displayName: change.payload.displayName,
+          quantity: change.payload.quantity !== undefined ? String(change.payload.quantity) : null,
+          unit: change.payload.unit ?? null,
+          category: change.payload.category ?? "Sonstiges",
+          position:
+            change.payload.position ?? Number(maxRow[0]?.max ?? -1) + 1,
+          checked: false,
+          checkedAt: null,
+          source: null,
+          updatedAt: new Date(),
+        })
+        .onConflictDoNothing()
+        .returning();
+      const row = inserted[0];
+      if (!row) {
+        const raced = await loadItem();
+        return { ...base, result: raced ? "applied" : "rejected", item: raced ? toItemView(raced) : null };
+      }
+      return { ...base, result: "applied", item: toItemView(row) };
+    }
+
+    case "manual-item-updated": {
+      const row = await loadItem();
+      if (!row || row.kind !== "manual") {
+        return { ...base, result: "rejected", item: null, reason: "Manueller Posten nicht gefunden." };
+      }
+      const payload = change.payload ?? {};
+      const desiredName = payload.displayName ?? row.displayName;
+      const decision = decideChange(
+        change.expectedServerUpdatedAt,
+        row.updatedAt.toISOString(),
+        row.displayName,
+        desiredName,
+      );
+      if (decision.outcome === "conflict") {
+        return { ...base, result: "conflict", item: toItemView(row) };
+      }
+      const patch: Partial<typeof shoppingListItems.$inferInsert> = {
+        updatedAt: new Date(),
+      };
+      if (payload.displayName !== undefined) patch.displayName = payload.displayName;
+      if (payload.quantity !== undefined) patch.quantity = String(payload.quantity);
+      if (payload.unit !== undefined) patch.unit = payload.unit;
+      if (payload.category !== undefined) patch.category = payload.category;
+      if (payload.position !== undefined) patch.position = payload.position;
+      const updated = await db
+        .update(shoppingListItems)
+        .set(patch)
+        .where(eq(shoppingListItems.id, row.id))
+        .returning();
+      return { ...base, result: "applied", item: toItemView(updated[0]) };
+    }
+
+    case "manual-item-deleted": {
+      const row = await loadItem();
+      if (!row) {
+        // Idempotenz: doppeltes Löschen wirkt wie bereits gelöscht.
+        return { ...base, result: "applied", item: null };
+      }
+      if (row.kind !== "manual") {
+        return { ...base, result: "rejected", item: null, reason: "Nur manuelle Posten löschbar." };
+      }
+      await db
+        .delete(shoppingListItems)
+        .where(eq(shoppingListItems.id, row.id));
+      return { ...base, result: "applied", item: null };
+    }
+  }
 }
 
 /** Posten löschen (generiert und manuell). */

@@ -50,10 +50,54 @@ export const shoppingItemUpdateSchema = z
     displayName: z.string().trim().min(1).max(120).optional(),
     quantity: quantityInput.optional(),
     unit: z.string().trim().max(24).optional(),
+    /** M5 AP4: optionaler Serverstand für die Konfliktprüfung (409). */
+    expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
   })
-  .refine((value) => Object.keys(value).length > 0, {
-    message: "Mindestens ein Feld muss angegeben sein.",
-  });
+  .refine(
+    (value) =>
+      Object.keys(value).some((key) => key !== "expectedUpdatedAt"),
+    { message: "Mindestens ein Feld muss angegeben sein." },
+  );
+
+/** M5 AP4: ein Eintrag der Änderungs-Queue (Batch-Synchronisation). */
+export const SYNC_CHANGE_KINDS = [
+  "checked",
+  "unchecked",
+  "manual-item-created",
+  "manual-item-updated",
+  "manual-item-deleted",
+] as const;
+
+export const syncChangeSchema = z.object({
+  clientChangeId: z.string().uuid(),
+  /** Bei manuellen Änderungen: client-generierte Item-ID (Idempotenz). */
+  itemId: z.string().uuid().nullable(),
+  change: z.enum(SYNC_CHANGE_KINDS),
+  payload: z
+    .object({
+      displayName: z.string().trim().min(1).max(120).optional(),
+      quantity: quantityInput.optional(),
+      unit: z.string().trim().max(24).optional(),
+      category: shoppingCategorySchema.optional(),
+      position: z.number().int().min(0).max(10_000).optional(),
+    })
+    .nullish(),
+  expectedServerUpdatedAt: z
+    .string()
+    .datetime({ offset: true })
+    .nullable(),
+  localTimestamp: z.string().datetime({ offset: true }),
+});
+
+/** M5 AP4: Batch-Request – feste Obergrenze gegen Payload-Übergriffe. */
+export const MAX_SYNC_CHANGES = 200;
+
+export const syncBatchSchema = z.object({
+  changes: z.array(syncChangeSchema).min(1).max(MAX_SYNC_CHANGES),
+});
+
+export type SyncBatchInput = z.infer<typeof syncBatchSchema>;
+export type SyncChangeInput = z.infer<typeof syncChangeSchema>;
 
 export type ShoppingListGenerateInput = z.infer<
   typeof shoppingListGenerateSchema
