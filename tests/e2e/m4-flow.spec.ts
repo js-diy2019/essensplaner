@@ -88,7 +88,10 @@ test("Wochenplan → Einkaufsliste erzeugen, abhaken, teilen (Nur-Lese)", async 
   await expect(page.getByText("0 von 1 erledigt")).toBeVisible();
 
   // ---- Abhaken → Fortschritt ----
-  await page.getByLabel("Mehl abhaken").check();
+  // Kontrollierte React-Checkbox: .check() verlangt den sofortigen
+  // DOM-Zustand, der erst nach dem PATCH zurückkommt – deshalb .click()
+  // und der Zustandsbeweis über den Fortschrittstext:
+  await page.getByLabel("Mehl abhaken").click();
   await expect(page.getByText("1 von 1 erledigt")).toBeVisible();
 
   // ---- Textexport erreichbar ----
