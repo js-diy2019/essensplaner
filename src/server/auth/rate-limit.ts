@@ -1,3 +1,5 @@
+import { NextResponse } from "next/server";
+
 /**
  * Einfacher prozesslokaler Rate-Limiter (in-memory Map).
  *
@@ -61,6 +63,33 @@ export function rateLimit(
     retryAfterSeconds: 0,
     remaining: limit - bucket.count,
   };
+}
+
+/**
+ * M5 AP6: Guard für schreibende API-Routen – prüft Nutzer- und IP-Bucket
+ * und liefert bei Überschreitung eine429-Response (mit Retry-After),
+ * sonst null. Wird in Rezept-CRUD und Listenerzeugung eingesetzt.
+ */
+export function rateLimitGuard(
+  request: Request,
+  baseKey: string,
+  userId: string,
+  options: RateLimitOptions,
+): NextResponse | null {
+  const userResult = rateLimit(`${baseKey}:user:${userId}`, options);
+  const ipResult = rateLimit(`${baseKey}:ip:${clientIp(request.headers)}`, {
+    ...options,
+    limit: options.limit * 2,
+  });
+  if (userResult.ok && ipResult.ok) return null;
+  const retryAfter = Math.max(
+    userResult.retryAfterSeconds,
+    ipResult.retryAfterSeconds,
+  );
+  return NextResponse.json(
+    { error: "Zu viele Anfragen. Bitte warte einen Moment." },
+    { status: 429, headers: { "Retry-After": String(retryAfter) } },
+  );
 }
 
 /** Nur für Tests: Zustand zurücksetzen. */

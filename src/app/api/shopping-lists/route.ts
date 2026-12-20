@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { envLimit, rateLimitGuard } from "@/server/auth/rate-limit";
 import { requireSessionUser } from "@/server/auth/session";
 import { shoppingListGenerateSchema } from "@/lib/validation/shopping";
 import {
@@ -35,6 +36,13 @@ export async function POST(request: Request): Promise<NextResponse> {
       { status: 401 },
     );
   }
+  // M5 AP6: Rate-Limit der Listenerzeugung.
+  const limited = rateLimitGuard(request, "shopping-list", user.id, {
+    limit: envLimit("SHOPPING_LIST_RATE_LIMIT", 20),
+    windowMs: 60_000,
+  });
+  if (limited) return limited;
+
 
   let body: unknown;
   try {

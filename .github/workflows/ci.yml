@@ -48,6 +48,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
+      - name: Security-Lint (Secret-Scan)
+        run: |
+          if git grep -nE '(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9-]+)' -- .; then
+            echo "::error::Moegliche Secrets im Repository gefunden."
+            exit 1
+          fi
+      - name: Abhaengigkeiten (kritische Lcken brechen die CI)
+        run: pnpm audit --audit-level=critical
       - name: Migrationen auf Test-DB anwenden
         run: pnpm db:migrate
       - name: Unit- + Integrationstests

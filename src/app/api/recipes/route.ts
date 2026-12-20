@@ -3,6 +3,7 @@ import { apiError, apiJson } from "@/lib/api";
 import { flattenZodIssues } from "@/lib/validation/auth";
 import { recipeInputSchema } from "@/lib/validation/recipe";
 import { getSessionUser } from "@/server/auth/session";
+import { envLimit, rateLimitGuard } from "@/server/auth/rate-limit";
 import {
   createRecipe,
   findDuplicateSourceCandidates,
@@ -37,6 +38,12 @@ export async function POST(request: Request) {
   if (!user) {
     return apiError(401, "UNAUTHENTICATED", "Anmeldung erforderlich.");
   }
+  // M5 AP6: Rate-Limit Rezept-CRUD (Anlegen).
+  const limited = rateLimitGuard(request, "recipes", user.id, {
+    limit: envLimit("RECIPE_RATE_LIMIT", 30),
+    windowMs: 60_000,
+  });
+  if (limited) return limited;
 
   let body: unknown;
   try {
