@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
+import { useOnlineStatus } from "@/hooks/use-online-status";
 import {
   RecipeEditor,
   type RecipeEditorInitial,
@@ -93,6 +94,7 @@ function toEditorInitial(recipe: PreviewRecipeDto): RecipeEditorInitial {
 }
 
 export function ImportWizard() {
+  const online = useOnlineStatus();
   const [url, setUrl] = useState("");
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -195,7 +197,12 @@ export function ImportWizard() {
             </Link>
             <button
               type="submit"
-              disabled={pending}
+              disabled={pending || !online}
+              title={
+                online && !pending
+                  ? undefined
+                  : "Offline nicht verfügbar – braucht eine Verbindung"
+              }
               className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {pending ? "Wird geladen …" : "Rezept laden"}

@@ -11,6 +11,10 @@ const nextConfig: NextConfig = {
      klassische dynamische Routen liefern hier echte Server-Redirects.
      Cache-Components-Adoption kann in einem späteren Milestone erfolgen. */
   cacheComponents: false,
+  /* M5: Kein Quelltext-Mapping und keine Debug-Indikatoren im Produktiv-
+     build (DEBUG aus); Fehlerseiten zeigen nie Stacktraces. */
+  productionBrowserSourceMaps: false,
+  devIndicators: false,
   /* Tailwind-CSS-Loader für Turbopack (Standard von create-next-app). */
   turbopack: {
     rules: {

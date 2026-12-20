@@ -329,6 +329,58 @@ code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/shopping-l
   -d "{\"from\":\"$WEEK_FROM\",\"to\":\"$WEEK_TO\"}" || echo 000)
 check "anonyme Generierung → 401" 401 "$code"
 
+# --- 8c. M5: PWA, Offline-Grundlagen, Sicherheits-Header ---
+M5_TMP="$(mktemp)"
+code=$(curl -sS -D "$M5_TMP.h" -o "$M5_TMP" -w '%{http_code}' "$BASE_URL/manifest.webmanifest" || echo 000)
+check "M5 Manifest ausgeliefert" 200 "$code"
+check "M5 Manifest content-type" "1" "$(grep -ci 'manifest+json' "$M5_TMP.h" || true)"
+check "M5 Manifest id=/" "ok" "$(grep -q '"id": "/"' "$M5_TMP" && echo ok || echo fehlt)"
+check "M5 Manifest standalone" "ok" "$(grep -q '"display": "standalone"' "$M5_TMP" && echo ok || echo fehlt)"
+check "M5 Manifest Theme-Farbe" "ok" "$(grep -q '#d97706' "$M5_TMP" && echo ok || echo fehlt)"
+check "M5 Manifest Icon192 lokal" "ok" "$(grep -q 'icon-192.png' "$M5_TMP" && echo ok || echo fehlt)"
+check "M5 Manifest Icon512 lokal" "ok" "$(grep -q 'icon-512.png' "$M5_TMP" && echo ok || echo fehlt)"
+check "M5 Manifest Maskable-Icon" "ok" "$(grep -q 'icon-maskable-512.png' "$M5_TMP" && echo ok || echo fehlt)"
+
+code=$(curl -sS -o "$M5_TMP" -w '%{http_code}' "$BASE_URL/sw.js" || echo 000)
+check "M5 Service Worker ausgeliefert" 200 "$code"
+check "M5 SW versioniert" "ok" "$(grep -q 'const VERSION' "$M5_TMP" && echo ok || echo fehlt)"
+check "M5 SW cachet Healthcheck nie" "ok" "$(grep -q '/api/health' "$M5_TMP" && echo ok || echo fehlt)"
+
+for icon in icon-192.png icon-512.png icon-maskable-512.png apple-touch-icon.png; do
+  code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL/$icon" || echo 000)
+  check "M5 Icon $icon" 200 "$code"
+done
+
+code=$(curl -sS -o "$M5_TMP" -w '%{http_code}' "$BASE_URL/login" || echo 000)
+check "M5 Login-Seite" 200 "$code"
+check "M5 HTML manifest-Link" "ok" "$(grep -q 'rel="manifest"' "$M5_TMP" && echo ok || echo fehlt)"
+check "M5 HTML theme-color" "ok" "$(grep -q 'theme-color' "$M5_TMP" && echo ok || echo fehlt)"
+
+# Sicherheits-Header (M5 Härtung) auf der Login-Seite:
+code=$(curl -sS -D "$M5_TMP.h" -o /dev/null "$BASE_URL/login" || echo 000)
+check "M5 CSP mit frame-ancestors" "ok" "$(grep -qi "frame-ancestors 'none'" "$M5_TMP.h" && echo ok || echo fehlt)"
+check "M5 CSP connect-src self" "ok" "$(grep -qi "connect-src 'self'" "$M5_TMP.h" && echo ok || echo fehlt)"
+check "M5 Header nosniff" "ok" "$(grep -qi 'x-content-type-options: nosniff' "$M5_TMP.h" && echo ok || echo fehlt)"
+check "M5 Header Referrer-Policy" "ok" "$(grep -qi 'referrer-policy:' "$M5_TMP.h" && echo ok || echo fehlt)"
+
+# CSRF-Origin-Check (schreibende Methoden):
+code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/shopping-lists" \
+  -H 'Origin: https://evil.example' -H 'Content-Type: application/json' \
+  -d "{\"from\":\"$WEEK_FROM\",\"to\":\"$WEEK_TO\"}" || echo 000)
+check "M5 fremder Origin → 403" 403 "$code"
+
+# M5 Sync-/Session-Regeln:
+code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/shopping-lists/00000000-0000-0000-0000-000000000000/sync" \
+  -H 'Content-Type: application/json' -d '{"changes":[]}' || echo 000)
+check "M5 Sync anonym → 401" 401 "$code"
+code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL/api/auth/me" || echo 000)
+check "M5 /api/auth/me anonym → 401" 401 "$code"
+code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o "$M5_TMP" -w '%{http_code}' "$BASE_URL/api/auth/me" || echo 000)
+check "M5 /api/auth/me mit Session → 200" 200 "$code"
+check "M5 /api/auth/me liefert userId" "ok" "$(grep -q 'userId' "$M5_TMP" && echo ok || echo fehlt)"
+
+rm -f "$M5_TMP" "$M5_TMP.h"
+
 # --- 9. Aufräumen: Rezepte löschen (Cascade räumt Tags/Favoriten ab) ---
 code=$(curl -sS -H "Cookie: ${SESSION_COOKIE:-none}" -o /dev/null -w '%{http_code}' -X DELETE \
   "$BASE_URL/api/recipes/$RECIPE_ID" || echo 000)

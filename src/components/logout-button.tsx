@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { signOut } from "next-auth/react";
+import { clearOfflineData } from "@/lib/offline/storage";
 
 export function LogoutButton() {
   const router = useRouter();
@@ -14,6 +15,12 @@ export function LogoutButton() {
       disabled={pending}
       onClick={() =>
         startTransition(async () => {
+          // M5 AP5: lokale Offline-Daten vor dem Abmelden löschen.
+          try {
+            await clearOfflineData();
+          } catch {
+            /* best effort – Abmeldung soll immer gelingen */
+          }
           await signOut({ callbackUrl: "/login" });
           router.refresh();
         })

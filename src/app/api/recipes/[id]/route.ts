@@ -2,6 +2,7 @@ import { apiError, apiJson } from "@/lib/api";
 import { flattenZodIssues } from "@/lib/validation/auth";
 import { recipeInputSchema } from "@/lib/validation/recipe";
 import { getSessionUser } from "@/server/auth/session";
+import { envLimit, rateLimitGuard } from "@/server/auth/rate-limit";
 import {
   deleteRecipe,
   getRecipe,
@@ -31,6 +32,12 @@ export async function GET(_request: Request, { params }: Params) {
 export async function PATCH(request: Request, { params }: Params) {
   const user = await getSessionUser();
   if (!user) return UNAUTHENTICATED();
+  // M5 AP6: Rate-Limit Rezept-CRUD (Bearbeiten).
+  const limited = rateLimitGuard(request, "recipes", user.id, {
+    limit: envLimit("RECIPE_RATE_LIMIT", 30),
+    windowMs: 60_000,
+  });
+  if (limited) return limited;
 
   const { id } = await params;
 
@@ -68,9 +75,15 @@ export async function PATCH(request: Request, { params }: Params) {
 }
 
 /** DELETE /api/recipes/[id] */
-export async function DELETE(_request: Request, { params }: Params) {
+export async function DELETE(request: Request, { params }: Params) {
   const user = await getSessionUser();
   if (!user) return UNAUTHENTICATED();
+  // M5 AP6: Rate-Limit Rezept-CRUD (Löschen).
+  const limited = rateLimitGuard(request, "recipes", user.id, {
+    limit: envLimit("RECIPE_RATE_LIMIT", 30),
+    windowMs: 60_000,
+  });
+  if (limited) return limited;
 
   const { id } = await params;
   let deleted: boolean;

@@ -212,3 +212,187 @@ Session öffnen (Nur-Leseansicht ohne Bearbeitungsaktionen) → nach
 > `0003` für `share_token`, angewendet über `pnpm db:migrate`, ohne
 > Backfill) sowie der produktive Smoke-Test wurden ohne VPS-Zugang noch
 > nicht auf einem echten Produktionssystem ausgeführt.
+
+## 9. PWA & Service Worker (M5)
+
+- **Manifest:** `public/manifest.webmanifest` (id `essensplaner`,
+  start_url/scope `/`, display `standalone`, theme `#d97706`). Icons
+  liegen lokal (`public/icon-192/512`, `icon-maskable-512`,
+  `apple-touch-icon`), erzeugt mit `scripts/generate-pwa-icons.py`
+  (Pillow) – keine externen Icon-CDNs.
+- **Service Worker** (`public/sw.js`, `VERSION` z. B. `"v1"`):
+  | Anfrage | Strategie |
+  | --- | --- |
+  | App-Shell (Icons, Manifest) | beim Install vorgeladen (pre-cache) |
+  | Navigations | network-first, Cache-Fallback, offline-Seite „Keine Verbindung" |
+  | Statische Assets | cache-first (lange Lebensdauer) |
+  | Shopping-API GET | network-first mit Cache-Fallback (letzte Liste, Limit6) |
+  | `/api/health`, `/api/auth*`, `/api/recipes/import*`, Nicht-GET, fremde Origins | **nie gecacht** |
+  | Cache-Limits | shell20 / api6 / runtime40 Einträge, alte Versionen beim Activate |
+- **Updates:** `VERSION` erhöhen → der Browser erkennt die neue SW und
+  die App zeigt „Neue Version verfügbar – neu laden?" (ohne Modal).
+  Nach dem Bestätigen werden alte Caches verworfen.
+- **Registrierung** nur unter https/localhost (`sw-register.tsx`);
+  Installationshinweis erscheint nach `beforeinstallprompt` einmalig
+  (localStorage-Flag `pwa-install-dismissed`).
+
+## 10. Offline-Sync & Konflikte (M5)
+
+- **Queue:** jede lokale Änderung landet in IndexedDB
+  (`essensplaner-offline`, Tabelle `changes`) mit `clientChangeId`
+  (Idempotenz), `localTimestamp` und erwartetem Serverzeitstempel.
+  Reihenfolge: FIFO über die Auto-Increment-ID.
+- **Versand:** `POST /api/shopping-lists/[id]/sync` (max.200 Einträge,
+  Zod pro Eintrag), automatisch bei „online", alle30s und manuell über
+  „Erneut synchronisieren". Backoff exponentiell2s →30s (±20 % Jitter);
+  fehlgeschlagene Einträge bleiben pending (nie still gelöscht).
+- **Konfliktregeln** (gleiche reine Funktion auf Client und Server,
+  `src/lib/offline/sync.ts`):
+  | Serverwert = Wunschwert | Server seit `expected` geändert? | Ergebnis |
+  | --- | --- | --- |
+  | ja | egal | merged (kein Widerspruch) |
+  | nein | nein | applied (lokal gewinnt) |
+  | nein | ja | **conflict** – Server gewinnt, Serverzustand geht zurück |
+  Konflikte werden in der Statuszeile gezählt („N Konflikt(e):
+  Serverstand übernommen") – es gibt keine stillen Verluste.
+- **Einzel-PATCH:** `PATCH …/items/[id]` mit optionalem
+  `expectedUpdatedAt` liefert bei Widerspruch `409` inklusive
+  `serverItem`; identische Zustände sind idempotent (`200`).
+- **Ergebnis-Entscheidung Batch:** TEILRESULTAT pro Eintrag
+  (`applied | conflict | rejected`) in Eingangsreihenfolge; ungültige
+  Bodies werden komplett mit `422` abgelehnt (nichts angewandt).
+
+## 11. Speicher, Logout & Kontowechsel (M5)
+
+- Nur die **aktuell geöffnete Liste** wird dauerhaft offline
+  gesichert; ältere Listen werden beim Wechsel verworfen – Ausnahme:
+  offene Änderungen bleiben bis zum Sync erhalten.
+- **Obergrenzen (dokumentiert):**500 Einträge je Liste,200
+  Queue-Änderungen; bei Überlauf werden nur bereits verarbeitete
+  Einträge verworfen, offene nie.
+- **Logout** löscht alle Tabellen und fordert den Service Worker zum
+  Caches-Lösen auf (`CLEAR_CACHES`). **Kontowechsel** erkennt die
+  gespeicherte `userId` (`GET /api/auth/me`) und verwirft fremde Daten.
+- Sessiontokens/CSRF stehen nur in httpOnly-Cookies; IndexedDB und
+  Caches enthalten ausschließlich Listendaten.
+
+## 12. Härtung: Header, CSRF, Rate Limits (M5)
+
+- **Header** (Next-Proxy für alle Antworten, zusätzlich Caddy):
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: strict-origin-when-cross-origin`, HSTS
+  (`max-age=31536000; includeSubDomains`), Permissions-Policy und eine
+  kontrollierte CSP inkl. `connect-src 'self'` (Verbindungen nur zur
+  eigenen Domain) und `frame-ancestors 'none'`.
+- **CSRF:** SameSite-Cookies der Auth.js plus Origin-Check für
+  schreibende API-Methoden (POST/PUT/PATCH/DELETE unter `/api`, ohne
+  `/api/auth`): abweichender Origin → `403`. Requests ohne Origin
+  (Curl, serverintern) sind davon nicht betroffen.
+- **Rate Limits** (Prozess-Limiter, Umgebung über `.env`):
+  | Bereich | Variable (Standard) |
+  | --- | --- |
+  | Login | `LOGIN_RATE_LIMIT` (10/min je IP) |
+  | Registrierung | `REGISTER_RATE_LIMIT` (5/min) |
+  | Rezept-CRUD | `RECIPE_RATE_LIMIT` (30/min) |
+  | Rezept-Import | `IMPORT_RATE_LIMIT`, `IMPORT_HOST_RATE_LIMIT` |
+  | Listenerzeugung | `SHOPPING_LIST_RATE_LIMIT` (20/min) |
+  | Item-PATCH | `SHOPPING_ITEM_RATE_LIMIT` (60/min) |
+  | Sync-Batch | `SYNC_RATE_LIMIT` (30/min), `SYNC_IP_RATE_LIMIT` (60/min) |
+  Überschreitung: `429` mit `Retry-After`.
+- **Körpergrößen:** API-Body global max.1MB (`bodyParser.sizeLimit`),
+  Sync zusätzlich auf200 Einträge begrenzt.
+- **DEBUG aus:** kein Quelltext-Mapping im Produktivbuild
+  (`productionBrowserSourceMaps: false`), keine Debug-Indikatoren,
+  Fehlerseiten ohne Stacktraces, Logs nie mit Passwörtern/Tokens/
+  Cookies/Connection-Strings/fremdem HTML.
+- **CI-Security-Lint:** Secret-Scan (AWS/GitHub/Slack/Key-Muster) und
+  `pnpm audit --audit-level=critical` – kritische Lücken brechen die
+  Pipeline ab. Aktueller Stand:0 kritisch,4 moderate (dokumentiert).
+
+## 13. Monitoring, Logrotation, Ressourcen (M5)
+
+- **Healthcheck:** `GET /api/health` prüft App und DB-Verbindung ohne
+  Credentials (Compose-Healthcheck `wget`-Methode); Caddy hängt am
+  Healthcheck von `web`.
+- **Uptime-Monitoring:** externe Wächter auf `https://<domain>/api/health`
+  (z. B. Uptime-Kuma, healthchecks.io – Zugangsdaten nie im Repo).
+  Alarm bei3 aufeinanderfolgenden Fehlern.
+- **Logrotation:** Compose `logging` json-file `max-size10m`,
+  `max-file3` für web/postgres/caddy (siehe `docker-compose.prod.yml`).
+- **Ressourcenlimits:** web/postgres1GB, caddy512MB Speicherlimit.
+- **Rollback** einmal durchgespielt: `deploy.sh` mit altem Tag
+  (Abschnitt5); nach Rollback Caches invalidieren, falls die SW-Version
+  betroffen war.
+
+## 14. Backup & Restore (M5)
+
+- **Täglicher Dump** (`scripts/backup.sh`, cron/systemd-timer):
+  Rotation7 täglich +4 wöchentlich; `OFFSITE_TARGET` spiegelt mindestens
+  **eine Kopie außerhalb der VPS** (rsync-over-ssh, Rechte `600`).
+- **Restore-Test monatlich + einmal manuell:**
+  `BACKUP_DIR=… ./scripts/restore-test.sh` – fünf Schritte: Dump prüfen,
+  Test-DB anlegen, Restore, Integrität (Tabellen, Migrationen, Waisen),
+  Test-DB entfernen. Ergebnis protokollieren.
+- **Wiederherstellungsfall „Datenbank heute14 Uhr":** passenden
+  Wochentags-/Stundendump wählen (`DUMP_FILE=… ./scripts/restore.sh`),
+  danach **Reihenfolge:1) DB wiederherstellen,2) App neu starten
+  (Migrationsjob),3) Service-Worker-Caches invalidieren** (Version des
+  SW erhöhen oder Nutzer bitten, die App neu zu laden).
+
+## 15. Incident-Runbook (M5)
+
+| Symptom | Sofortmaßnahme |
+| --- | --- |
+| **App down** | `docker compose ps` → `logs -f web` → `deploy.sh` mit letztem guten Tag; Healthcheck beobachten |
+| **DB down** | `logs -f postgres`, `pg_isready`, Volume/Disk prüfen (`df -h`); bei Corruption: Restore aus Dump (Abschnitt14), danach App neu starten |
+| **Fehlerhafte Migration** | App anhalten, `scripts/migrate.mjs` gegen Test-DB mit demselben Dump prüfen; Rollback auf vorheriges Image + ggf. `down`-Migration; Backup VOR jeder Migration (Abschnitt7) |
+| **Cache-Probleme (falsche/alte Inhalte)** | SW-Version in `public/sw.js` erhöhen und deployen – die App zeigt den Update-Hinweis und verwirft alte Caches; bei Bedarf Nutzer „App-Daten löschen" |
+| **Unbekannter Fall** | Logs sichern (ohne Secrets), Zeitpunkt + betroffene Route notieren, Backup-Stand prüfen, Eskalation: erst reproduzieren, dann ändern – nie ohne Dump im Datenbestand |
+
+## 16. Produktions-Deployment in7 Schritten (M5)
+
+1. **Backup:** `./scripts/backup.sh` (oder prüfen, dass das Tages-Backup
+   frisch ist).
+2. **Version bauen:** Commit taggen, CI baut das Image (GHCR) bzw.
+   `docker build` lokal.
+3. **Umgebung prüfen:** `.env` (APP_URL, AUTH_SECRET, DATABASE_URL,
+   Limits) – nie im Repository.
+4. **Migration:** läuft als `migrate`-Job automatisch vor `web`
+   (`service_completed_successfully`).
+5. **Deploy:** `APP_IMAGE=… ./scripts/deploy.sh` (Ein-Befehl mit
+   Healthcheck).
+6. **Smoke:** `/api/health`, Login, Einkaufsliste erzeugen, PWA-Dateien
+   (`/manifest.webmanifest`, `/sw.js`, Icons) liefern `200`.
+7. **Absichern:** Offsite-Backup aktualisiert, Restore-Test fällig?
+   notieren.
+
+**Status:** M5 code complete; die **Produktionsabnahme auf dem VPS
+bleibt offen**, solange kein VPS-Zugang vorliegt (Rollback-Übung und
+monatlicher Restore-Test werden dort ausgeführt).
+
+## 17. Performance- & A11y-Budget (M5)
+
+**Performance-Budget** (bei jedem Release prüfen, `pnpm build` +
+Browser-DevTools):
+
+| Kennzahl | Budget | Messung |
+| --- | --- | --- |
+| App-Shell (SSR-HTML) | <500KB komprimiert, TTFB <500ms | `curl -w` gegen `/login` |
+| JS-Bundle (First Load) | <300KB gzip | `next build`-Output, DevTools Network |
+| Service Worker | <10KB, Shell-Cache ≤20 Einträge | `wc -c public/sw.js`, DevTools Cache |
+| API-Cache-Bestand | ≤6 Listen-Antworten, ≤40 Runtime-Einträge | SW-Limits (Abschnitt9) |
+| Offline-Latenz Einkaufsliste | sofort (IndexedDB, kein Netz) | Lighthouse „Offline"-Modus |
+
+**A11y-Check der Hauptabläufe** (je Release manuell, Stichprobe):
+
+- [ ] Login, Rezept anlegen, Wochenplan, Einkaufsliste komplett per
+      **Tastatur** bedienbar (Tab-Reihenfolge, Enter/Leertaste).
+- [ ] Sichtbarer **Fokus** (amber Ring) auf allen interaktiven
+      Elementen, kein Fokus-Verlust in Dialogen.
+- [ ] Alle Eingaben haben **Labels** (Rezept-Editor, Import, Formulare);
+      Checkboxen tragen beschreibende Namen („… abhaken",
+      `aria-label`), Fortschritt als Text („x von y erledigt").
+- [ ] **Kontraste** der Standard-Paletten (neutral/amber auf weiß) ≥
+     4,5:1 für Text; Statusfarben nie allein (Text zusätzlich).
+- [ ] Statuszeile und Meldungen sind `aria-live`-bereich (Sync-Status)
+      und ohne Modal lesbar.

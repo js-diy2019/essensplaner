@@ -2,6 +2,17 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { SHOPPING_CATEGORIES } from "@/lib/shopping/categories";
+import { useOnlineStatus } from "@/hooks/use-online-status";
+import { enqueueChange } from "@/lib/offline/sync-client";
+import { applyQueueToItems } from "@/lib/offline/apply";
+import {
+  ensureUserScope,
+  getActiveListId,
+  loadOfflineList,
+  saveListForOffline,
+} from "@/lib/offline/storage";
+import { offlineDb, type OfflineItem, type OfflineList } from "@/lib/offline/db";
+import { SyncStatus } from "@/components/sync-status";
 
 /**
  * M4 AP8: Einkaufslisten-UI – Übersicht aller Listen, Detailansicht in
@@ -43,6 +54,8 @@ type ListItem = {
   checked: boolean;
   checkedAt: string | null;
   source: Source[] | null;
+  /** Serverstand der letzten Änderung (M5 Sync-Basis). */
+  updatedAt?: string;
 };
 
 type ListDetail = {
@@ -106,6 +119,7 @@ export default function ShoppingListView({
   sharedToken?: string;
 } = {}): React.JSX.Element {
   const readOnly = Boolean(sharedToken);
+  const online = useOnlineStatus();
   const sharedUrl = sharedToken
     ? `/api/shared/shopping-lists/${encodeURIComponent(sharedToken)}`
     : null;
@@ -140,6 +154,50 @@ export default function ShoppingListView({
     }
   }, []);
 
+  /** M5 AP5: Aktuelle Liste dauerhaft offline sichern (best effort). */
+  async function persistOffline(list: ListDetail): Promise<void> {
+    if (readOnly) return;
+    try {
+      const me = await fetch("/api/auth/me");
+      if (!me.ok) return;
+      const { userId } = (await me.json()) as { userId: string };
+      await ensureUserScope(userId);
+      const offlineList: OfflineList = {
+        id: list.id,
+        userId,
+        title: list.title,
+        startDate: list.startDate,
+        endDate: list.endDate,
+        generatedAt: list.generatedAt,
+        shareToken: list.shareToken ?? null,
+        lastSyncedAt: Date.now(),
+        savedAt: Date.now(),
+      };
+      const items: OfflineItem[] = list.items.map((item) => ({
+        id: item.id,
+        listId: list.id,
+        kind: item.kind,
+        displayName: item.displayName,
+        rawText: item.rawText,
+        quantity: item.quantity,
+        unit: item.unit,
+        category: item.category,
+        position: item.position,
+        checked: item.checked,
+        checkedAt: item.checkedAt,
+        source: (item.source as unknown as OfflineItem["source"]) ?? null,
+        serverUpdatedAt: item.updatedAt ?? null,
+        localUpdatedAt: null,
+        pending: false,
+        createdOffline: false,
+        deletedOffline: false,
+      }));
+      await saveListForOffline(offlineList, items);
+    } catch {
+      /* Offline-Sicherung ist best effort */
+    }
+  }
+
   const loadDetail = useCallback(
     async (id: string) => {
       try {
@@ -157,13 +215,38 @@ export default function ShoppingListView({
             : null,
         );
         setError(null);
+        if (!sharedUrl) void persistOffline(body.list);
       } catch (cause) {
+        // M5 AP5: Offline-Fallback – gespeicherter Stand + offene Queue.
+        if (!sharedUrl) {
+          const stored = await loadOfflineList(id);
+          if (stored) {
+            const changes = await offlineDb.changes
+              .where("listId")
+              .equals(id)
+              .toArray();
+            setDetail({
+              id: stored.list.id,
+              title: stored.list.title,
+              startDate: stored.list.startDate,
+              endDate: stored.list.endDate,
+              generatedAt: stored.list.generatedAt,
+              shareToken: stored.list.shareToken,
+              items: applyQueueToItems(stored.items, changes) as unknown as
+                ListItem[],
+            });
+            setSelectedId(id);
+            setShareUrl(null);
+            setError(null);
+            return;
+          }
+        }
         setError(
           cause instanceof Error ? cause.message : "Laden fehlgeschlagen.",
         );
       }
     },
-    [sharedUrl],
+    [sharedUrl, readOnly],
   );
 
   useEffect(() => {
@@ -195,7 +278,17 @@ export default function ShoppingListView({
           }
         }
       } catch (cause) {
-        if (!cancelled) {
+        if (!cancelled && !sharedUrl) {
+          // M5 AP5: ohne Netz die zuletzt verwendete Liste offline öffnen.
+          const activeId = await getActiveListId();
+          if (activeId) {
+            await loadDetail(activeId);
+          } else {
+            setError(
+              "Keine Verbindung – offline wurde noch keine Liste gespeichert.",
+            );
+          }
+        } else if (!cancelled) {
           setError(
             cause instanceof Error ? cause.message : "Laden fehlgeschlagen.",
           );
@@ -207,7 +300,7 @@ export default function ShoppingListView({
     return () => {
       cancelled = true;
     };
-  }, [sharedUrl]);
+  }, [sharedUrl, loadDetail]);
 
   async function handleGenerate(event: React.FormEvent): Promise<void> {
     if (readOnly) return;
@@ -231,6 +324,10 @@ export default function ShoppingListView({
   async function handleRegenerate(): Promise<void> {
     if (readOnly) return;
     if (!detail) return;
+    if (!online) {
+      setError("Neu berechnen braucht eine Verbindung.");
+      return;
+    }
     const confirmed = window.confirm(
       "Liste neu berechnen? Generierte Posten und Häkchen werden ersetzt, manuelle Posten bleiben erhalten.",
     );
@@ -256,6 +353,32 @@ export default function ShoppingListView({
     if (readOnly) return;
     if (!detail) return;
     setError(null);
+    if (!online) {
+      // M5 AP5: offline lokal anwenden und in die Änderungsqueue legen.
+      const item = detail.items.find((entry) => entry.id === itemId);
+      if (!item) return;
+      const isCheck = "checked" in patch;
+      setDetail({
+        ...detail,
+        items: detail.items.map((entry) =>
+          entry.id === itemId
+            ? { ...entry, ...(patch as Partial<ListItem>) }
+            : entry,
+        ),
+      });
+      await enqueueChange({
+        listId: detail.id,
+        itemId,
+        change: isCheck
+          ? patch.checked
+            ? "checked"
+            : "unchecked"
+          : "manual-item-updated",
+        payload: isCheck ? null : patch,
+        expectedServerUpdatedAt: item.updatedAt ?? null,
+      });
+      return;
+    }
     try {
       const response = await fetch(
         `/api/shopping-lists/${detail.id}/items/${itemId}`,
@@ -278,13 +401,50 @@ export default function ShoppingListView({
     event.preventDefault();
     if (!detail || !manualName.trim()) return;
     setError(null);
+    const payload: Record<string, unknown> = {
+      displayName: manualName.trim(),
+      category: manualCategory,
+    };
+    if (manualQuantity.trim()) payload.quantity = manualQuantity.trim();
+    if (manualUnit.trim()) payload.unit = manualUnit.trim();
+    if (!online) {
+      // M5 AP5: manuelle Posten sind offline anlegbar (Queue).
+      const localId = crypto.randomUUID();
+      const position =
+        Math.max(0, ...detail.items.map((entry) => entry.position)) + 1;
+      setDetail({
+        ...detail,
+        items: [
+          ...detail.items,
+          {
+            id: localId,
+            kind: "manual",
+            displayName: manualName.trim(),
+            rawText: null,
+            quantity: manualQuantity.trim() || null,
+            unit: manualUnit.trim() || null,
+            category: manualCategory,
+            position,
+            checked: false,
+            checkedAt: null,
+            source: null,
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      });
+      setManualName("");
+      setManualQuantity("");
+      setManualUnit("");
+      await enqueueChange({
+        listId: detail.id,
+        itemId: localId,
+        change: "manual-item-created",
+        payload: { ...payload, position },
+        expectedServerUpdatedAt: null,
+      });
+      return;
+    }
     try {
-      const payload: Record<string, unknown> = {
-        displayName: manualName.trim(),
-        category: manualCategory,
-      };
-      if (manualQuantity.trim()) payload.quantity = manualQuantity.trim();
-      if (manualUnit.trim()) payload.unit = manualUnit.trim();
       const response = await fetch(`/api/shopping-lists/${detail.id}/items`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -305,6 +465,26 @@ export default function ShoppingListView({
     if (readOnly) return;
     if (!detail) return;
     setError(null);
+    if (!online) {
+      const item = detail.items.find((entry) => entry.id === itemId);
+      if (!item) return;
+      if (item.kind !== "manual") {
+        setError("Offline nur manuelle Posten löschbar.");
+        return;
+      }
+      setDetail({
+        ...detail,
+        items: detail.items.filter((entry) => entry.id !== itemId),
+      });
+      await enqueueChange({
+        listId: detail.id,
+        itemId,
+        change: "manual-item-deleted",
+        payload: null,
+        expectedServerUpdatedAt: item.updatedAt ?? null,
+      });
+      return;
+    }
     try {
       const response = await fetch(
         `/api/shopping-lists/${detail.id}/items/${itemId}`,
@@ -320,6 +500,10 @@ export default function ShoppingListView({
 
   async function handleShareToggle(): Promise<void> {
     if (!detail || readOnly) return;
+    if (!online) {
+      setError("Teilen braucht eine Verbindung.");
+      return;
+    }
     setError(null);
     try {
       const response = await fetch(
@@ -463,9 +647,21 @@ export default function ShoppingListView({
 
       {!readOnly ? (
       <section className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
-        <h2 className="text-sm font-semibold text-neutral-800">
-          Vorhandene Listen
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-neutral-800">
+            Vorhandene Listen
+          </h2>
+          <SyncStatus />
+        </div>
+        {!online ? (
+          <p
+            className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800"
+            data-testid="offline-notice"
+          >
+            Sie sind offline. Einkaufsliste, Abhaken und Textexport
+            funktionieren; Rezepte, Plan und Neu berechnen sind deaktiviert.
+          </p>
+        ) : null}
         {lists.length === 0 ? (
           <p className="mt-2 text-sm text-neutral-500">
             Noch keine Einkaufsliste vorhanden.
@@ -516,7 +712,13 @@ export default function ShoppingListView({
               <button
                 type="button"
                 onClick={() => void handleRegenerate()}
-                className="rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50"
+                disabled={!online}
+                title={
+                  online
+                    ? undefined
+                    : "Offline nicht verfügbar – braucht eine Verbindung"
+                }
+                className="rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Neu berechnen
               </button>
@@ -528,7 +730,13 @@ export default function ShoppingListView({
               <button
                 type="button"
                 onClick={() => void handleShareToggle()}
-                className="rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50"
+                disabled={!online}
+                title={
+                  online
+                    ? undefined
+                    : "Offline nicht verfügbar – braucht eine Verbindung"
+                }
+                className="rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {shareUrl ? "Share-Link deaktivieren" : "Share-Link aktivieren"}
               </button>

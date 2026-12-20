@@ -67,6 +67,8 @@ ausschließlich gegen die Testdatenbank.
 | `pnpm db:backfill` | Kanonische Quell-URLs bestehender Rezepte setzen (idempotent, `--dry-run` möglich) |
 | `./scripts/backup.sh`   | Täglicher Dump + Rotation (7 täglich / 4 wöchentlich) |
 | `./scripts/restore.sh`  | Dump in eine Zieldatenbank wiederherstellen       |
+| `./scripts/restore-test.sh` | Monatlicher Restore-Test (5 Schritte, Test-DB) |
+| `./scripts/generate-pwa-icons.py` | PWA-Icons aus dem App-Motiv erzeugen (Pillow) |
 | `./scripts/deploy.sh`   | Ein-Befehl-Deploy auf dem VPS (mit Healthcheck)   |
 
 ## Portionsrechnung, Tags & Favoriten (M3)
@@ -144,6 +146,37 @@ Flag `allowDuplicateSource: true` gilt nur für diese Anfrage) und
 - **API** – `/api/meal-plan`, `/api/meal-plan-entries[/{id}]`,
   `/api/shopping-lists[/{id}]` mit `regenerate`, `items[/{id}]` und
   `share` sowie öffentlich `/api/shared/shopping-lists/{token}`.
+
+## Offline & PWA (M5)
+
+Die App ist als Progressive Web App installierbar und funktioniert
+teilweise offline.
+
+- **Installierbar:** `manifest.webmanifest` (App-Name, Amber-Farben,
+  lokal erzeugte Icons über `scripts/generate-pwa-icons.py`), Service
+  Worker registriert sich nur unter https/localhost. Nach dem ersten
+  Besuch erscheint ein dezenter Installationshinweis (einmalig merkbar).
+- **Was offline funktioniert:** ausschließlich die **Einkaufsliste** –
+  lesen, abhaken/aufheben, manuelle Einträge (anlegen, ändern, löschen),
+  Fortschritt und Textexport (Datei-Download). Rezepte, Wochenplan,
+  Generieren und Kategorie-/Import-Aktionen sind offline deaktiviert
+  (mit Titel-Hinweis) bzw. melden einen verständlichen Fehler.
+- **Speicher:** nur die aktuell geöffnete Liste liegt in IndexedDB
+  (Dexie, `essensplaner-offline`), Obergrenze500 Einträge und200
+  Queue-Änderungen. Beim Abmelden werden alle lokalen Daten und die
+  Service-Worker-Caches gelöscht; ein Kontowechsel verwirft fremde
+  Daten automatisch. Sessiontokens stehen ausschließlich in httpOnly-
+  Cookies – nie in IndexedDB oder Cache.
+- **Synchronisation:** Änderungen laufen über eine Änderungsqueue
+  (FIFO, exponentieller Backoff2s–30s) an `POST
+  /api/shopping-lists/[id]/sync`. Die Statuszeile zeigt
+  „Synchronisiert / N ausstehend / Offline" mit Knopf „Erneut
+  synchronisieren". Bei echten Widersprüchen gewinnt der Server; der
+  Konflikt wird in der Statuszeile sichtbar gemacht (kein stiller
+  Verlust). Details: `docs/DEPLOYMENT.md` (Sync & Konflikte).
+- **Tests:** Unit (Service-Worker-Strategien, Queue, Backoff,
+  Konfliktregeln, IndexedDB-Szenarien) und E2E-Suite
+  `tests/e2e/m5-offline.spec.ts` (8 Szenarien, nur CI).
 
 ## Tests
 

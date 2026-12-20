@@ -7,6 +7,13 @@
 #   web        - Next.js application (internal network only)
 #   postgres   - PostgreSQL (internal network only, persistent volume)
 #   migrate    - one-shot migration job (same image as web, runs before web)
+# M5: Logrotation (max10MB×3) und Ressourcenlimits je Service.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:18-alpine
@@ -24,6 +31,11 @@ services:
       retries: 10
       start_period: 20s
     restart: always
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1g
     networks:
       - internal
 
@@ -60,6 +72,11 @@ services:
       retries: 5
       start_period: 30s
     restart: always
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1g
     networks:
       - internal
 
@@ -77,6 +94,11 @@ services:
       web:
         condition: service_healthy
     restart: always
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 512m
     networks:
       - internal
 
