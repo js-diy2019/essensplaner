@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { resolve } from "node:path";
 
 /**
  * M5-Offline-/PWA-Abnahme (nur CI wie alle E2E):
@@ -97,6 +98,12 @@ test("3) Offline abhaken, manuelle Posten hinzufügen, Textexport", async ({
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByTestId("offline-notice")).toBeVisible();
+  // Detail der Liste öffnen – offline aus dem API-Cache der Liste:
+  await page
+    .locator('section:has(h2:text("Vorhandene Listen")) ul li button')
+    .first()
+    .click();
+  await expect(page.getByText(/\d+ von \d+ erledigt/)).toBeVisible();
 
   // Manuellen Posten offline anlegen (geht in die Änderungsqueue):
   await page.getByPlaceholder("z. B. Küchenrolle").fill("Offline-Butter");
@@ -226,10 +233,18 @@ test("6) Offline sind Rezept-/Plan-/Generate-Aktionen deaktiviert", async ({
   await registerFreshUser(page);
   await createShoppingList(page);
   await waitForServiceWorker(page);
+  // Wochenplan einmal online besuchen, damit die Shell offline bereitsteht:
+  await page.goto("/meal-plan");
+  await page.waitForTimeout(300);
 
   await context.setOffline(true);
-  await page.reload();
+  await page.goto("/shopping-lists");
   await expect(page.getByTestId("offline-notice")).toBeVisible();
+  // Liste offline öffnen (Detail aus dem API-Cache):
+  await page
+    .locator('section:has(h2:text("Vorhandene Listen")) ul li button')
+    .first()
+    .click();
   await expect(page.getByRole("button", { name: "Neu berechnen" })).toBeDisabled();
   await expect(page.getByRole("button", { name: /Share-Link/ })).toBeDisabled();
 
@@ -254,34 +269,33 @@ test("7) Versionswechsel des Service Workers verwirft den alten Cache", async ({
   const oldCaches = await page.evaluate(() => caches.keys());
   expect(oldCaches.some((name) => name.endsWith("-v1"))).toBe(true);
 
-  // Geschwächte SW-Version ausliefern (wie ein Deploy mit neuem Version):
-  const original = await (await page.request.get("/sw.js")).text();
+  // Service-Worker-Script direkt umschreiben (page.route interceptt keine
+  // SW-Requests – die Datei ist zur Laufzeit die Quelle von next start):
+  const { readFileSync, writeFileSync } = await import("node:fs");
+  const swPath = resolve(process.cwd(), "public/sw.js");
+  const original = readFileSync(swPath, "utf8");
   const upgraded = original.replace(
     /const VERSION = "[^"]+"/,
     'const VERSION = "v2-e2e"',
   );
   expect(upgraded).not.toBe(original);
-  await context.route("**/sw.js", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/javascript",
-      body: upgraded,
-    }),
-  );
 
-  await page.reload();
-  // Update-Hinweis erscheint (ohne Modal) und wird bestätigt:
-  const updateBanner = page.getByText("Neue Version verfügbar");
-  await expect(updateBanner).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("button", { name: "Neu laden" }).click();
-  await page.waitForURL("**/shopping-lists");
-  await waitForServiceWorker(page);
+  try {
+    writeFileSync(swPath, upgraded);
+    await page.reload();
+    // Update-Hinweis erscheint (ohne Modal) und wird bestätigt:
+    const updateBanner = page.getByText("Neue Version verfügbar");
+    await expect(updateBanner).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Neu laden" }).click();
+    await page.waitForURL("**/shopping-lists");
+    await waitForServiceWorker(page);
 
-  const newCaches = await page.evaluate(() => caches.keys());
-  expect(newCaches.some((name) => name.endsWith("-v2-e2e"))).toBe(true);
-  expect(newCaches.some((name) => name.endsWith("-v1"))).toBe(false);
-
-  await context.unroute("**/sw.js");
+    const newCaches = await page.evaluate(() => caches.keys());
+    expect(newCaches.some((name) => name.endsWith("-v2-e2e"))).toBe(true);
+    expect(newCaches.some((name) => name.endsWith("-v1"))).toBe(false);
+  } finally {
+    writeFileSync(swPath, original);
+  }
 });
 
 test.describe("8) Mobiler Viewport", () => {

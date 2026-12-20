@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AppHeader } from "@/components/app-header";
 import { LazyShoppingListView } from "@/components/lazy-views";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/server/auth/session";
@@ -23,7 +24,9 @@ export default async function ShoppingListsPage(): Promise<React.JSX.Element> {
   if (!user) redirect("/login");
 
   return (
-    <main className="mx-auto max-w-4xl px-4 py-8">
+    <>
+      <AppHeader email={user.email} />
+      <main className="mx-auto max-w-4xl px-4 py-8">
       <header className="mb-6">
         <p className="text-sm font-semibold uppercase tracking-wide text-neutral-500">
           Alltag
@@ -44,6 +47,7 @@ export default async function ShoppingListsPage(): Promise<React.JSX.Element> {
       </header>
 
       <LazyShoppingListView />
-    </main>
+      </main>
+    </>
   );
 }
