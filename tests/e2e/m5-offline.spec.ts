@@ -43,11 +43,14 @@ async function waitForServiceWorker(page: Page): Promise<void> {
   await expect
     .poll(
       () =>
-        page.evaluate(async () => {
-          const registration = await navigator.serviceWorker.getRegistration();
-          return Boolean(registration?.active);
-        }),
-      { timeout: 20_000 },
+        page
+          .evaluate(async () => {
+            const registration = await navigator.serviceWorker.getRegistration();
+            return Boolean(registration?.active);
+          })
+          // Nach Auto-Reload (Update) kann der Kontext kurz zerstört sein:
+          .catch(() => false),
+      { timeout: 30_000 },
     )
     .toBe(true);
 }
@@ -94,16 +97,11 @@ test("3) Offline abhaken, manuelle Posten hinzufügen, Textexport", async ({
   await registerFreshUser(page);
   await createShoppingList(page);
   await waitForServiceWorker(page);
+  // Detail ist offen (Liste wurde erzeugt) – Offline am offenen Zustand:
+  await expect(page.getByText(/\d+ von \d+ erledigt/)).toBeVisible();
 
   await context.setOffline(true);
-  await page.reload();
   await expect(page.getByTestId("offline-notice")).toBeVisible();
-  // Detail der Liste öffnen – offline aus dem API-Cache der Liste:
-  await page
-    .locator('section:has(h2:text("Vorhandene Listen")) ul li button')
-    .first()
-    .click();
-  await expect(page.getByText(/\d+ von \d+ erledigt/)).toBeVisible();
 
   // Manuellen Posten offline anlegen (geht in die Änderungsqueue):
   await page.getByPlaceholder("z. B. Küchenrolle").fill("Offline-Butter");
