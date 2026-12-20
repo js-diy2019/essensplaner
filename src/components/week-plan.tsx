@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useOnlineStatus } from "@/hooks/use-online-status";
 import type { RecipeListItem } from "@/server/recipes/service";
 import { addDays, startOfWeek, weekDays } from "@/lib/planning/dates";
 
@@ -86,6 +87,7 @@ async function readJson<T>(response: Response): Promise<T> {
 }
 
 export function WeekPlan() {
+  const online = useOnlineStatus();
   // Lazy-Initialisierung: „heute", laufende Woche und ausgewählter Tag
   // entstehen ausschließlich lokal im Browser (ssr:false in der Seite).
   const [today] = useState(() => localToday());
@@ -237,7 +239,13 @@ export function WeekPlan() {
         <button
           type="button"
           onClick={() => openCreate(date)}
-          className="mt-auto w-full rounded border border-dashed border-input px-2 py-1 text-xs text-muted-foreground hover:bg-muted"
+          disabled={!online}
+          title={
+            online
+              ? undefined
+              : "Offline nicht verfügbar – braucht eine Verbindung"
+          }
+          className="mt-auto w-full rounded border border-dashed border-input px-2 py-1 text-xs text-muted-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
         >
           + Essen einplanen
         </button>

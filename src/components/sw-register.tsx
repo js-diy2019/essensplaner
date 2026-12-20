@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { startSyncEngine } from "@/lib/offline/sync-client";
 
 /**
  * M5 AP1: Service-Worker-Registrierung, Update-Hinweis und optionaler
@@ -93,6 +94,9 @@ export function SwRegister(): React.JSX.Element | null {
       removeListeners?.();
     };
   }, []);
+
+  // M5 AP5: Sync-Engine (Queue-Abgleich, online-Events, Intervall).
+  useEffect(() => startSyncEngine(), []);
 
   const applyUpdate = useCallback(() => {
     const onControllerChange = () => {
